@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VODKA",
+  "productName": "TodoVice 67",
   "version": "0.7.5",
-  "identifier": "app.skuza.vodka",
+  "identifier": "com.todojuegos67.todovice67",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -13,7 +13,7 @@
     "windows": [{
       "label": "main",
       "create": false,
-      "title": "VODKA",
+      "title": "TodoVice 67",
       "decorations": false,
       "width": 1040,
       "height": 700,

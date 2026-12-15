@@ -160,7 +160,7 @@ fn freeze_for_update<T>(state: &Launcher, update: impl FnOnce() -> Result<T>) ->
     let (_operation, mut frozen) =
         begin_operation(state, "Another installation or update is already in progress")
             .map_err(anyhow::Error::msg)?;
-    ensure!(!state.runner.busy(), "Stop VODKA before installing an update");
+    ensure!(!state.runner.busy(), "Stop TodoVice 67 before installing an update");
     // A PC probe may be waiting on the NVIDIA driver. Never freeze editing
     // behind it. New probes must pass the settings gate after taking this lock.
     let checks = state.pc_checks.try_lock()
@@ -498,7 +498,7 @@ async fn install_update(
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
-    ("releases", "https://github.com/skuza-oss/vodka/releases"),
+    ("releases", "https://github.com/todojuegos67-bot/todovice67/releases"),
     ("report-issue", diagnostics::ISSUE_URL),
     ("fluxer", "https://fluxer.gg/KWtkSeP9"),
     ("kofi", "https://ko-fi.com/skuza"),

@@ -87,7 +87,7 @@ fn title_executable_is_never_the_runner_for_play_or_preparation() {
     cfg.paths.larp_exe = title.clone();
     assert!(!config::migrate_core_exe(&mut cfg.paths, Some(&folder)));
     assert_eq!(cfg.paths.larp_exe, title);
-    let message = "Check the VODKA core in Settings → Folders.";
+    let message = "Check the TodoVice 67 core in Settings → Folders.";
     assert_eq!(runtime_dir(&title).unwrap_err().to_string(), message);
     for kind in [Kind::Play, Kind::Shaders, Kind::Profile] {
         let err = prepare_command(&cfg, root, kind).unwrap_err();
@@ -736,7 +736,7 @@ fn unreadable_mfg_settings_are_left_alone() {
 
 #[test]
 fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
-    assert_eq!(ps_single_quote(r"C:\Games\VODKA 1"), r"'C:\Games\VODKA 1'");
+    assert_eq!(ps_single_quote(r"C:\Games\TodoVice 67 1"), r"'C:\Games\TodoVice 67 1'");
     assert_eq!(ps_single_quote(r"C:\It's"), r"'C:\It''s'");
     // PowerShell also ends a single-quoted string at U+2018, U+2019,
     // U+201A and U+201B, and reads a doubled one as that character.

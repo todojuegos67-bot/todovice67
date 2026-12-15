@@ -88,7 +88,7 @@ pub(super) fn mfg_menu_marked_seen(text: &str) -> Option<String> {
 }
 
 pub(super) fn mark_mfg_menu_seen(root: &Path) {
-    // VODKA already configures the unlocker: keep its first-launch menu closed.
+    // TodoVice 67 already configures the unlocker: keep its first-launch menu closed.
     let ini = root.join(MFG_UI_INI);
     // Only a missing file is an empty one: a file that cannot be read as
     // text keeps the user's settings instead of being replaced.
