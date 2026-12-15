@@ -810,7 +810,7 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             }
             .to_owned(),
             if crate::vehicle::auto_center_hook_active() { "now" } else { "next start" },
-            "Vehicle follow camera: auto (1.5s mouse hold), off (never), or on (stock). F7 cycles live.",
+            "Vehicle follow camera: auto (1.5s mouse hold), off (never), or on (stock). F11 cycles live.",
         ),
         ControlRow::NativeActions => (
             "Native PC actions",

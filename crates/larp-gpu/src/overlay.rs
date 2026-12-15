@@ -268,6 +268,23 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 }
 
 impl OverlayPalette {
+    /// TodoVice 67: los colores del lanzador (violeta de Vice City, rosa neón, dorado y cian).
+    const VICE: Self = Self {
+        bg: [0x14, 0x08, 0x20],
+        bg_elevated: [0x1c, 0x0c, 0x2a],
+        surface: [0x28, 0x12, 0x3a],
+        surface_hover: [0x3a, 0x1a, 0x50],
+        border: [0x4a, 0x22, 0x5e],
+        border_strong: [0xff, 0x8c, 0xd2],
+        fg: [0xff, 0xf4, 0xfb],
+        fg_muted: [0xe8, 0xc9, 0xe6],
+        fg_subtle: [0xa8, 0x86, 0xb4],
+        accent: [0xff, 0x3f, 0xa4],
+        ok: [0x46, 0xe3, 0xff],
+        warn: [0xff, 0xd3, 0x6b],
+        danger: [0xff, 0x5b, 0x7a],
+    };
+
     const EMBER: Self = Self {
         bg: [0x0c, 0x0b, 0x0a],
         bg_elevated: [0x14, 0x12, 0x10],
@@ -426,7 +443,7 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::VICE)
     })
 }
 

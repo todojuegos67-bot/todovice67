@@ -2925,7 +2925,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
                         }
                         tracing::info!(unlocked, "mouse and keyboard: cursor lock toggled (F6)");
                     }
-                    0x76 /* VK_F7 (TodoVice 67: F8 es para las métricas) */ if crate::vehicle::auto_center_hook_active() => {
+                    0x7A /* VK_F11 (TodoVice 67: F8 = métricas, F7 = primera persona) */ if crate::vehicle::auto_center_hook_active() => {
                         let next = crate::vehicle::cycle_auto_center();
                         let _ = set_vehicle_auto_center_mode(next);
                     }
