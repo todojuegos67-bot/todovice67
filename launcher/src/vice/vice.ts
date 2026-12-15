@@ -88,7 +88,7 @@ const grupos: { id: string; titulo: string; filas: Fila[] }[] = [
     L('subrenderWorkers', 'Hilos de render', [['0', 'Automático'], ['5', '5'], ['6', '6'], ['7', '7'], ['8', '8']]),
     L('asyncCompute', 'Cola de cómputo asíncrono', SN), A('async_compute_enabled', 'Cómputo asíncrono del juego'), A('transfer_queues_enabled', 'Colas de transferencia'),
     L('prepareMode', 'Preparación de shaders', [['full', 'Completa'], ['balanced', 'Equilibrada'], ['fast', 'Rápida']]), L('lazyPipelines', 'Compilar al vuelo', NS),
-    A('desired_fps', 'FPS objetivo del juego'), L('perfOverlay', 'Métricas en pantalla', NS), A('panel_scale', 'Tamaño de las métricas'),
+    A('desired_fps', 'FPS objetivo del juego'), L('perfOverlay', 'Métricas en pantalla (F8)', NS), A('panel_scale', 'Tamaño de las métricas'),
     L('hidePipelineBanner', 'Ocultar aviso de compilación', NS), L('autoMinimize', 'Minimizar el lanzador al jugar', SN),
     L('disableNativeMods', 'Desactivar mods nativos', NS), L('gpuCrashDiagnostics', 'Diagnóstico de cuelgues de GPU', NS),
   ] },
@@ -382,7 +382,7 @@ function aplicarPreset(id: string): void {
   const p = presets.find(x => x.id === id)
   if (!p) return
   s.config.launch.console = p.consola
-  const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad }
+  const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad, frame_rate: '60' }
   for (const k of calidades) cambios[k] = p.nivel
   void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso('Preset ' + p.nombre + ' aplicado.'); pintar() })
     .catch(e => aviso(String(e), true))
@@ -481,6 +481,18 @@ async function iniciar(): Promise<void> {
   s.defs = new Map(s.boot.definitions.map(d => [d.key, d]))
   if (s.boot.startupStatus) s.proceso = s.boot.startupStatus
   try { s.valores = await invoke<Values>('load_settings', { dataDir: s.config.paths.dataDir }) } catch { s.valores = {} }
+  // Valores por defecto de TodoVice 67 (una sola vez; luego manda lo que elija el jugador):
+  // sin aviso de "compilando shaders" en el juego, 60 FPS (el juego trae 30) y reescalado en Calidad (VODKA usaba Rendimiento: se veía borroso).
+  if (!s.config.launch.hidePipelineBanner) { s.config.launch.hidePipelineBanner = true; await guardarConfig().catch(() => {}) }
+  let primeraVez = true
+  try { primeraVez = localStorage.getItem('tv67.defectos') !== '1' } catch { /* sesión */ }
+  if (primeraVez) {
+    const cambios: Values = {}
+    if (valor('frame_rate') === 'default') cambios.frame_rate = '60'
+    if (valor('upscaler_mode') === 'default') cambios.upscaler_mode = 'quality'
+    if (Object.keys(cambios).length) await guardarAjustes(cambios).catch(() => {})
+    try { localStorage.setItem('tv67.defectos', '1') } catch { /* sesión */ }
+  }
   pintar()
   if (!s.config.paths.gameDir) {
     aviso('Buscando GTA VI en tus discos…')

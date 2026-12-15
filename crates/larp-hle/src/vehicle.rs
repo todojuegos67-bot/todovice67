@@ -7,7 +7,7 @@
 //!   purely from ECS component state so `gameinput::mnk` can apply per-seat
 //!   driving, boat-jump, and aircraft-yaw ergonomics.
 //! - Vehicle camera auto-center (`VehicleAutoCenter = auto | off | on`,
-//!   `F8` cycles live): hooks `0x1407c5ee1 -> 0x140b69900`; `auto` holds the
+//!   `F7` cycles live): hooks `0x1407c5ee1 -> 0x140b69900`; `auto` holds the
 //!   camera free for 1.5 s after mouse motion before letting the title center
 //!   behind the vehicle (GTA V PC feel).
 //! - Cinematic Camera detection (`camCinematicDirector` / dominant rendered
@@ -150,7 +150,7 @@ pub fn note_mouse_motion() {
     }
 }
 
-/// Whether the vehicle camera auto-center call hook is installed (`F8` cycling available).
+/// Whether the vehicle camera auto-center call hook is installed (`F7` cycling available).
 pub fn auto_center_hook_active() -> bool {
     AC_HOOKED.load(Ordering::Relaxed)
 }
@@ -175,7 +175,7 @@ pub fn set_auto_center_mode(mode: AutoCenterMode) {
     AUTO_CENTER_MODE.store(mode as u8, Ordering::Release);
 }
 
-/// Cycles vehicle camera auto-center mode live (`F8`: `auto -> off -> on -> auto`).
+/// Cycles vehicle camera auto-center mode live (`F7`: `auto -> off -> on -> auto`).
 pub fn cycle_auto_center() -> AutoCenterMode {
     let mut cur = AUTO_CENTER_MODE.load(Ordering::Acquire);
     let next = loop {
@@ -196,7 +196,7 @@ pub fn cycle_auto_center() -> AutoCenterMode {
     };
     tracing::info!(
         mode = next.as_str(),
-        "vehicle controls: camera auto-center cycled (F8)"
+        "vehicle controls: camera auto-center cycled (F7)"
     );
     next
 }
@@ -275,7 +275,7 @@ unsafe fn install_auto_center(base: usize, mode: AutoCenterMode) {
             AC_HOOKED.store(true, Ordering::Release);
             tracing::info!(
                 mode = mode.as_str(),
-                "vehicle controls: camera auto-center hook installed (F8 cycles auto/off/on)"
+                "vehicle controls: camera auto-center hook installed (F7 cycles auto/off/on)"
             );
         }
         Err(e) => {
