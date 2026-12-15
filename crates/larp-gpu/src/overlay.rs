@@ -383,6 +383,7 @@ impl OverlayPalette {
 
     fn from_preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "vice" => Some(Self::VICE),
             "ember" => Some(Self::EMBER),
             "obsidian" => Some(Self::OBSIDIAN),
             "paper" => Some(Self::PAPER),
@@ -441,7 +442,8 @@ fn palette() -> &'static OverlayPalette {
     PALETTE.get_or_init(|| {
         std::env::var("LARP_OVERLAY_THEME")
             .ok()
-            .filter(|s| !s.trim().is_empty())
+            // TodoVice 67: el "ember" que manda el lanzador por defecto es el naranja de VODKA; se usa VICE.
+            .filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("ember"))
             .map(|s| OverlayPalette::parse(&s))
             .unwrap_or(OverlayPalette::VICE)
     })

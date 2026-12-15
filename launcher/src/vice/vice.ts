@@ -24,7 +24,7 @@ const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
 // Todas las opciones de VODKA, ordenadas por apartados y en español.
 const grupos: { id: string; titulo: string; filas: Fila[] }[] = [
   { id: 'pantalla', titulo: 'Resolución y pantalla', filas: [
-    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), A('frame_rate', 'Límite de FPS'), A('hdr', 'HDR'),
+    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Sin límite'], ['30', '30'], ['60', '60'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
     L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },

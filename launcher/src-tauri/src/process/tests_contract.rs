@@ -67,6 +67,7 @@ fn play() -> Env {
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
         ("LARP_OVERLAY_THEME", "ember"),
         ("LARP_PERF_OVERLAY", "0"),
+        ("LARP_FRAME_RATE", "1000"),
     ]);
     env
 }

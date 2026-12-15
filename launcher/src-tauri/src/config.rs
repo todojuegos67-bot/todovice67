@@ -95,6 +95,8 @@ pub struct LaunchOptions {
     pub lazy_pipelines: bool,
     pub prepare_mode: String,
     pub perf_overlay: bool,
+    /// TodoVice 67: límite de FPS del juego (LARP_FRAME_RATE); 0 = sin límite.
+    pub fps_limit: u32,
     pub hide_pipeline_banner: bool,
     pub auto_minimize: bool,
     pub game_language: String,
@@ -137,6 +139,7 @@ impl Default for LaunchOptions {
             lazy_pipelines: false,
             prepare_mode: "full".into(),
             perf_overlay: false,
+            fps_limit: 0,
             hide_pipeline_banner: false, // TodoVice 67: aviso discreto abajo con barra verde
             auto_minimize: true,
             game_language: "auto".into(),
