@@ -382,7 +382,7 @@ function aplicarPreset(id: string): void {
   const p = presets.find(x => x.id === id)
   if (!p) return
   s.config.launch.console = p.consola
-  const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad, frame_rate: '60' }
+  const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad, motion_blur: 'off', depth_of_field: 'off' }
   for (const k of calidades) cambios[k] = p.nivel
   void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso('Preset ' + p.nombre + ' aplicado.'); pintar() })
     .catch(e => aviso(String(e), true))
@@ -492,6 +492,16 @@ async function iniciar(): Promise<void> {
   }
   let primeraVez = true
   try { primeraVez = localStorage.getItem('tv67.defectos') !== '1' } catch { /* sesión */ }
+  // (2) Desenfoque de movimiento y profundidad de campo apagados por defecto (como en Demon's Souls): emborronan la imagen.
+  let defectos2 = true
+  try { defectos2 = localStorage.getItem('tv67.defectos2') !== '1' } catch { /* sesión */ }
+  if (defectos2) {
+    const c2: Values = {}
+    if (valor('motion_blur') === 'default') c2.motion_blur = 'off'
+    if (valor('depth_of_field') === 'default') c2.depth_of_field = 'off'
+    if (Object.keys(c2).length) await guardarAjustes(c2).catch(() => {})
+    try { localStorage.setItem('tv67.defectos2', '1') } catch { /* sesión */ }
+  }
   if (primeraVez) {
     const cambios: Values = {}
     if (valor('frame_rate') === 'default') cambios.frame_rate = '60'
