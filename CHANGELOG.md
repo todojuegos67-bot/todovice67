@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0 - TodoVice 67 (primera versión)
+
+- Port de PC de GTA VI basado en VODKA 0.7.5 de skuza.
+- Lanzador propio TodoVice67.exe: fondo animado, JUGAR, preset gráfico y todas las opciones por apartados en español.
+- Busca el juego solo en todos los discos (también dentro de `_game`).
+- Botón de actualizar y aviso de nueva versión desde nuestro repositorio.
+
 ## 0.7.5 - 1-click Reflex 2 Frame Warp runtime installer
 
 **Upgrading from v0.7.2, v0.7.3, or v0.7.4?** Keep your existing shader cache. v0.7.5 preserves **100% of existing CPU VSH5 shader translations and cached PSO blobs** with **zero full shader rebuild**.

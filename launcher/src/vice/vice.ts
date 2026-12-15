@@ -224,7 +224,7 @@ function pintar(): void {
   <div class="tv-fondo"><img src="${fondo}" alt="" draggable="false">
     <div class="tv-sol"></div><div class="tv-destello"></div><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-agua"></div><div class="tv-brillo-logo"></div><div class="tv-viñeta"></div></div>
   <header class="tv-barra" data-tauri-drag-region>
-    <span class="tv-version" data-tauri-drag-region>TodoVice 67 · v${esc(s.boot?.appVersion ?? '')}</span>
+    <span class="tv-version" data-tauri-drag-region>TodoVice 67 · v${esc((s.boot?.appVersion ?? '').replace(/\.0$/, ''))}</span>
     <button class="tv-act-boton" id="tv-act-buscar">${s.actualizacion?.updateAvailable ? '⬆ Actualizar' : 'Buscar actualizaciones'}</button>
     <button class="tv-ventana" id="tv-min" aria-label="Minimizar">—</button>
     <button class="tv-ventana tv-cerrar" id="tv-cerrar" aria-label="Cerrar">✕</button>
@@ -235,7 +235,7 @@ function pintar(): void {
     <button id="tv-act-instalar" ${s.progresoAct ? 'disabled' : ''}>${s.progresoAct ? 'Actualizando…' : 'Actualizar ahora'}</button>
     <button class="tv-act-cerrar" id="tv-act-cerrar" aria-label="Más tarde">✕</button></div>` : ''}
   <section class="tv-panel">
-    <button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button>
+    <div class="tv-jugar-caja"><button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button></div>
     ${enMarcha ? '<button class="tv-parar" id="tv-parar">Detener</button>' : ''}
     <label class="tv-fila tv-preset"><span>Preset gráfico</span>
       <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string]), ['personalizado', 'Personalizado']])}</select></label>

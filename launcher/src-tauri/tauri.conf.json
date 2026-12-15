@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TodoVice 67",
-  "version": "0.7.5",
+  "version": "0.1.0",
   "identifier": "com.todojuegos67.todovice67",
   "build": {
     "beforeDevCommand": "pnpm dev",
