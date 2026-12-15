@@ -2906,8 +2906,8 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
         Some(gb) if gb <= 16 => 4,
         Some(gb) if gb <= 24 => 6,
         Some(gb) if gb <= 32 => 8,
-        Some(gb) if gb <= 64 => 16,
-        Some(_) => 24,
+        Some(gb) if gb <= 64 => 32,
+        Some(_) => 64,
         None => 8,
     }
 }
@@ -2921,7 +2921,8 @@ fn default_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
 /// (capped at 24 and by RAM) while the title waits at its menu; extra workers
 /// past `steady` exit once the hold ends (`larpcity/larp`).
 fn hold_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
-    logical.clamp(2, 24).min(memory_cap(ram_gib)).max(default_workers_for(logical, ram_gib))
+    // TodoVice 67: durante la carga (juego en el menú) compila con todos los hilos; la RAM sigue limitando.
+    logical.clamp(2, 64).min(memory_cap(ram_gib)).max(default_workers_for(logical, ram_gib))
 }
 
 // AMD's driver compiler can crash with more than eight jobs in flight
@@ -4337,9 +4338,11 @@ mod tests {
         // 64 GB, 16-thread PC: 12 steady, 16 during startup menu hold.
         assert_eq!(default_workers_for(16, Some(63)), 12);
         assert_eq!(hold_workers_for(16, Some(63)), 16);
-        // 128 GB, 32-thread PC: 24 steady and 24 hold.
+        // 128 GB, 32-thread PC: 24 steady and all 32 threads during the hold.
         assert_eq!(default_workers_for(32, Some(127)), 24);
-        assert_eq!(hold_workers_for(32, Some(127)), 24);
+        assert_eq!(hold_workers_for(32, Some(127)), 32);
+        // 64 GB, 32-thread PC (like a 9950X3D): all 32 threads during the hold.
+        assert_eq!(hold_workers_for(32, Some(63)), 32);
         // Burst workers only exit once menu hold ends.
         assert!(!leaves(15, 12, true));
         assert!(leaves(15, 12, false));

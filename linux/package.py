@@ -16,7 +16,7 @@ import tempfile
 # Keep this list in sync with scripts/build-release.ps1. Never archive an
 # entire installation, which can contain saves, prefixes and downloaded DLLs.
 REQUIRED = (
-    "vodka.exe", "LICENSE", "README.md", "CHANGELOG.md",
+    "TodoVice67-nucleo.exe", "LICENSE", "README.md", "CHANGELOG.md",
     "licenses/D3D12MA-LICENSE.txt", "licenses/D3D12MA-NOTICES.txt",
     "licenses/VI-Ultrawide-CREDITS.txt",
     "linux/common.sh", "linux/run.sh", "linux/setup.sh",
@@ -108,7 +108,7 @@ def package(root: Path, output: Path, native: Path, sha256: str,
             commit: str, version: str, build_id: str) -> None:
     native_digest(checked(native).read_bytes(), sha256, commit, version, build_id)
     files = payload(root)
-    check_identity(files["vodka.exe"].read_bytes(), build_id)
+    check_identity(files["TodoVice67-nucleo.exe"].read_bytes(), build_id)
     files[LAUNCHER] = native
     if native.resolve() == output.resolve():
         raise ValueError("Choose a separate output for the Linux archive")
@@ -126,7 +126,7 @@ def package(root: Path, output: Path, native: Path, sha256: str,
             write_archive(archive, files)
         # Verify the bytes that will ship, including a change during staging.
         with tarfile.open(temp, mode="r:gz") as archive:
-            for name in ("vodka.exe", LAUNCHER):
+            for name in ("TodoVice67-nucleo.exe", LAUNCHER):
                 item = archive.getmember(f"vodka/{name}")
                 if not item.isfile() or item.mode != (0o755 if name == LAUNCHER else 0o644):
                     raise ValueError(f"Invalid archived mode for {name}")

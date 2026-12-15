@@ -35,7 +35,7 @@ pub struct Paths {
     pub cache_dir: PathBuf,
     pub bindings: PathBuf,
     pub shader_replace: PathBuf,
-    /// Extra mods folder (`LARP_MODS_DIR`), searched before `mods` beside vodka.exe.
+    /// Extra mods folder (`LARP_MODS_DIR`), searched before `mods` beside TodoVice67-nucleo.exe.
     pub mods_dir: PathBuf,
 }
 
@@ -511,11 +511,11 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
         .larp_exe
         .file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("larp.exe"));
+        .is_some_and(|n| n.eq_ignore_ascii_case("larp.exe") || n.eq_ignore_ascii_case("vodka.exe"));
     if is_legacy_name
         && let Some(parent) = paths.larp_exe.parent()
     {
-        let sibling = parent.join("vodka.exe");
+        let sibling = parent.join("TodoVice67-nucleo.exe");
         if sibling.is_file() {
             paths.larp_exe = sibling;
             return true;
@@ -524,7 +524,7 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     if (paths.larp_exe.as_os_str().is_empty() || !paths.larp_exe.is_file())
         && let Some(dir) = beside
     {
-        let beside_vodka = dir.join("vodka.exe");
+        let beside_vodka = dir.join("TodoVice67-nucleo.exe");
         if beside_vodka.is_file() {
             paths.larp_exe = beside_vodka;
             return true;
@@ -546,7 +546,7 @@ mod tests {
         assert!(check_runner_names(game, Some(alias)).is_err());
         assert!(check_runner_names(alias, Some(launcher)).is_err());
         assert!(check_runner_names(launcher, None).is_err());
-        assert!(check_runner_names(alias, Some(Path::new("vodka.exe"))).is_ok());
+        assert!(check_runner_names(alias, Some(Path::new("TodoVice67-nucleo.exe"))).is_ok());
     }
 
     #[test]
@@ -668,7 +668,7 @@ mod tests {
     fn migrates_legacy_larp_exe_to_vodka_exe() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("larp.exe");
-        let vodka = dir.path().join("vodka.exe");
+        let vodka = dir.path().join("TodoVice67-nucleo.exe");
         fs::write(&legacy, b"old").unwrap();
         fs::write(&vodka, b"new").unwrap();
         let mut paths = Paths {

@@ -908,6 +908,9 @@ fn spawn_workers<'scope, 'env: 'scope>(
 /// (`amd`), `larp_gpu::pipeline`; an explicit `jobs` 1 to 24, as
 /// `LARP_PIPELINE_WORKERS` is), and of those what the commit headroom
 /// allows (`slots`, `larp_gpu::pipeline::compile_slots`). At least one.
+/// Máximo de hilos de preparación de shaders (antes 24).
+const MAX_WORKERS: usize = 64;
+
 fn worker_threads(
     jobs: Option<usize>,
     logical: usize,
@@ -920,11 +923,12 @@ fn worker_threads(
     }
     let wanted = jobs.map_or_else(
         || {
-            // AMD's compiler (`amdxc64`) crashed with more at once (larp #208).
-            let n = (logical * 3 / 4).clamp(2, 24);
+            // TodoVice 67: la precompilación usa todos los hilos del procesador (antes 3/4, máx. 24).
+            // La memoria libre sigue mandando (`slots`) y AMD sigue con 8 (su compilador falla con más, larp #208).
+            let n = logical.clamp(2, MAX_WORKERS);
             if amd { n.min(8) } else { n }
         },
-        |j| j.clamp(1, 24),
+        |j| j.clamp(1, MAX_WORKERS),
     );
     slots(wanted).clamp(1, wanted)
 }
@@ -1176,19 +1180,19 @@ mod tests {
         assert_eq!(worker_threads(Some(5), 32, false, false, |_| 1), 5);
         // With pipelines: the runtime's worker count at most, then the
         // commit headroom's slots.
-        assert_eq!(worker_threads(None, 32, true, false, |n| n), 24);
-        assert_eq!(worker_threads(None, 8, true, false, |n| n), 6);
+        assert_eq!(worker_threads(None, 32, true, false, |n| n), 32);
+        assert_eq!(worker_threads(None, 8, true, false, |n| n), 8);
         assert_eq!(worker_threads(None, 32, true, false, |n| n.min(3)), 3);
         assert_eq!(worker_threads(Some(64), 32, true, false, |n| n.min(4)), 4);
-        // An explicit --jobs is held to the runtime's 24 workers at most too.
-        assert_eq!(worker_threads(Some(64), 32, true, false, |n| n), 24);
+        // An explicit --jobs is held to MAX_WORKERS (64) at most too.
+        assert_eq!(worker_threads(Some(64), 32, true, false, |n| n), 64);
         assert_eq!(worker_threads(Some(3), 32, true, false, |n| n), 3);
         assert_eq!(worker_threads(Some(0), 32, true, false, |_| 0), 1);
         assert_eq!(worker_threads(None, 1, false, false, |n| n), 1);
         // On an AMD card, 8 at most unless --jobs asks, as a run's workers.
         assert_eq!(worker_threads(None, 16, true, true, |n| n), 8);
         assert_eq!(worker_threads(None, 32, true, true, |n| n), 8);
-        assert_eq!(worker_threads(None, 8, true, true, |n| n), 6);
+        assert_eq!(worker_threads(None, 8, true, true, |n| n), 8);
         assert_eq!(worker_threads(Some(12), 32, true, true, |n| n), 12);
         assert_eq!(worker_threads(None, 32, false, true, |n| n), 32);
     }
