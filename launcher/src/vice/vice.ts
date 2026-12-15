@@ -3,6 +3,8 @@
 // bootstrap, load/save_settings, save_config, start/stop_process, install_runtimes.
 import './vice.css'
 import fondo from './fondo.webp'
+import mascaras from './mascaras.png'
+import { fondoVivo, relojDeArena } from './fondo-vivo'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -127,6 +129,7 @@ const s = {
   componentesFaltan: 0,
   teclas: undefined as BindingsPayload | undefined,
   aviso: '',
+  abriendo: false,
   actualizacion: undefined as UpdateInfo | undefined,
   progresoAct: undefined as UpdateProgress | undefined,
 }
@@ -221,9 +224,8 @@ function pintar(): void {
   const listo = !!s.config.paths.gameDir
   const enMarcha = !!s.proceso?.active
   app.innerHTML = `
-  <div class="tv-fondo"><img src="${fondo}" alt="" draggable="false">
-    <div class="tv-sol"></div><div class="tv-destello"></div><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-agua"></div><div class="tv-brillo-logo"></div><div class="tv-viñeta"></div></div>
   <header class="tv-barra" data-tauri-drag-region>
+    <button class="tv-f2" id="tv-f2" title="Cambia entre pantalla completa y ventana">F2 · ${pantallaCompleta ? 'Modo ventana' : 'Pantalla completa'}</button>
     <span class="tv-version" data-tauri-drag-region>TodoVice 67 · v${esc((s.boot?.appVersion ?? '').replace(/\.0$/, ''))}</span>
     <button class="tv-act-boton" id="tv-act-buscar">${s.actualizacion?.updateAvailable ? '⬆ Actualizar' : 'Buscar actualizaciones'}</button>
     <button class="tv-ventana" id="tv-min" aria-label="Minimizar">—</button>
@@ -241,7 +243,7 @@ function pintar(): void {
       <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string]), ['personalizado', 'Personalizado']])}</select></label>
     <button class="tv-desplegar" id="tv-opciones" aria-expanded="false">Opciones <span>▾</span></button>
     <div class="tv-shaders" id="tv-shaders" hidden>
-      <div class="tv-reloj"><div class="tv-arena-arriba"></div><div class="tv-arena-abajo"></div><div class="tv-hilo"></div></div>
+      <canvas class="tv-reloj" id="tv-reloj"></canvas>
       <div class="tv-shaders-txt"><b id="tv-sh-titulo">Preparando shaders</b><span id="tv-sh-detalle"></span>
         <div class="tv-pista"><div class="tv-relleno" id="tv-sh-relleno"></div></div></div>
     </div>
@@ -271,12 +273,32 @@ function pintar(): void {
   aviso(s.aviso)
 }
 
+let pararReloj: (() => void) | undefined
+let relojDe: HTMLCanvasElement | undefined
+let pantallaCompleta = true
+
+async function alternarPantalla(): Promise<void> {
+  const v = getCurrentWindow()
+  pantallaCompleta = !(await v.isFullscreen())
+  await v.setFullscreen(pantallaCompleta)
+  const b = $('tv-f2'); if (b) b.textContent = 'F2 · ' + (pantallaCompleta ? 'Modo ventana' : 'Pantalla completa')
+}
+
 function pintarShaders(): void {
   const caja = $('tv-shaders')
   if (!caja) return
-  const activo = s.proceso?.active && s.proceso.kind === 'shaders'
+  const activo = !!(s.proceso?.active && (s.proceso.kind === 'shaders' || s.abriendo))
   caja.hidden = !activo
-  if (!activo) return
+  const lienzo = $<HTMLCanvasElement>('tv-reloj')
+  if (activo && lienzo && relojDe !== lienzo) { pararReloj?.(); pararReloj = relojDeArena(lienzo); relojDe = lienzo }
+  if (!activo) { pararReloj?.(); pararReloj = undefined; relojDe = undefined; return }
+  if (s.proceso?.kind === 'play') {
+    $('tv-sh-titulo')!.textContent = 'Abriendo GTA VI…'
+    $('tv-sh-detalle')!.textContent = 'Cargando el juego y sus shaders'
+    $('tv-sh-relleno')!.style.width = '100%'
+    return
+  }
+  $('tv-sh-titulo')!.textContent = 'Preparando shaders'
   const { done, total } = s.shaders
   const pct = done != null && total ? Math.min(100, Math.floor(done * 100 / total)) : 0
   $('tv-sh-relleno')!.style.width = pct + '%'
@@ -370,6 +392,7 @@ function conectar(): void {
   $('tv-act-buscar')!.onclick = () => void (s.actualizacion?.updateAvailable ? instalarActualizacion() : buscarActualizacion(true))
   const ai = $('tv-act-instalar'); if (ai) ai.onclick = () => void instalarActualizacion()
   const ac = $('tv-act-cerrar'); if (ac) ac.onclick = () => $('tv-act-aviso')?.remove()
+  $('tv-f2')!.onclick = () => void alternarPantalla()
   $('tv-min')!.onclick = () => void getCurrentWindow().minimize()
   $('tv-cerrar')!.onclick = () => void getCurrentWindow().close()
   $('tv-jugar')!.onclick = () => void arrancar('play')
@@ -416,18 +439,25 @@ function conectar(): void {
         .catch(e => aviso(String(e), true))
     }
   }
-  // Parallax suave del fondo con el ratón.
-  const img = document.querySelector<HTMLElement>('.tv-fondo')!
-  window.onmousemove = e => {
-    const x = (e.clientX / innerWidth - 0.5) * -10, y = (e.clientY / innerHeight - 0.5) * -6
-    img.style.setProperty('--px', x + 'px'); img.style.setProperty('--py', y + 'px')
-  }
 }
 
 async function iniciar(): Promise<void> {
+  document.body.classList.add('tv-inicio')
+  window.setTimeout(() => document.body.classList.remove('tv-inicio'), 1600)
+  const capa = document.createElement('div')
+  capa.className = 'tv-fondo'
+  capa.innerHTML = `<canvas id="tv-lienzo"></canvas><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-viñeta"></div>`
+  document.body.prepend(capa)
+  void fondoVivo(capa.querySelector('canvas')!, fondo, mascaras).then(ok => {
+    if (!ok) capa.insertAdjacentHTML('afterbegin', `<img src="${fondo}" alt="">`)
+  })
+  void getCurrentWindow().setFullscreen(true).catch(() => { pantallaCompleta = false })
+  window.addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); void alternarPantalla() } })
   await listen<ProcessStatus>('process-status', ({ payload }) => {
     const antes = s.proceso
     s.proceso = payload
+    if (payload.kind === 'play' && payload.active && !antes?.active) { s.abriendo = true; window.setTimeout(() => { s.abriendo = false; pintarShaders() }, 25000) }
+    if (!payload.active) s.abriendo = false
     if (!payload.active && antes?.active) {
       if (payload.kind === 'shaders' && !payload.failed && !payload.cancelled) {
         marcarPreparado()

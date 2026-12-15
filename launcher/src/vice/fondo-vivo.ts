@@ -1,0 +1,119 @@
+// Fondo vivo de TodoVice 67: la imagen NO se mueve; se animan efectos encima, en la GPU (WebGL), a la frecuencia del monitor.
+// Máscaras (mascaras.png): R = agua, G = palmeras, B = letras del logo, A = cielo.
+const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; v.y = 1.0-v.y; gl_Position = vec4(p,0.,1.); }`
+const FS = `precision highp float;
+varying vec2 v; uniform sampler2D img, msk; uniform float t; uniform vec2 esc, des;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+1.),f.x), f.y); }
+void main(){
+  vec2 uv = v*esc + des;                       // recorte tipo "cover", fijo
+  vec4 m = texture2D(msk, uv);
+  // Palmeras: balanceo suave con la brisa (más arriba, más se mueven).
+  float alto = clamp(1.0-uv.y*1.4, 0., 1.);
+  uv.x += (sin(t*1.25 + uv.y*9. + uv.x*5.)*0.0016 + sin(t*2.3 + uv.x*17.)*0.0006) * m.g * alto;
+  uv.y += cos(t*1.05 + uv.x*11.)*0.0007 * m.g * alto;
+  // Agua: ondulación del reflejo.
+  uv.x += (sin(uv.y*820. - t*2.2)*0.0009 + sin(uv.y*210. + t*1.4)*0.0007) * m.r;
+  uv.y += sin(uv.x*95. + t*1.6)*0.00035 * m.r;
+  vec3 c = texture2D(img, uv).rgb;
+  // Destellos del sol sobre el agua.
+  float s = n(uv*vec2(260.,1500.) + vec2(t*0.9, 0.)) * n(uv*vec2(90.,500.) - vec2(t*0.35, 0.));
+  c += pow(max(s-0.42, 0.)*2.6, 3.) * vec3(1.,.9,.78) * 2.2 * m.r;
+  // Sol: resplandor que late y rayos de luz que giran despacio.
+  vec2 sol = vec2(0.272, 0.135); vec2 d = (uv - sol) * vec2(1.78, 1.);
+  float r = length(d), a = atan(d.y, d.x);
+  c += vec3(1.,.72,.48) * exp(-r*r*55.) * (0.16 + 0.07*sin(t*1.4)) * m.a;
+  float rayos = pow(abs(sin(a*9. + t*0.12)), 14.) + 0.6*pow(abs(sin(a*5. - t*0.08 + 1.)), 18.);
+  c += vec3(1.,.78,.6) * rayos * exp(-r*3.2) * 0.12 * m.a;
+  // Logo: barrido de luz y pulso de neón en las letras.
+  float diag = uv.x + uv.y*0.45, pos = fract(t/5.5)*0.9 + 0.02;
+  c += exp(-pow((diag - pos)/0.018, 2.)) * 0.75 * m.b;
+  c += c * m.b * (0.06 + 0.05*sin(t*2.6));
+  gl_FragColor = vec4(c, 1.);
+}`
+
+function cargar(src: string): Promise<HTMLImageElement> {
+  return new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = src })
+}
+
+export async function fondoVivo(lienzo: HTMLCanvasElement, fondo: string, mascaras: string): Promise<boolean> {
+  const gl = lienzo.getContext('webgl', { antialias: false, premultipliedAlpha: false, powerPreference: 'high-performance' })
+  if (!gl) return false
+  const [img, msk] = await Promise.all([cargar(fondo), cargar(mascaras)])
+  const sh = (tipo: number, src: string) => { const s = gl.createShader(tipo)!; gl.shaderSource(s, src); gl.compileShader(s); return s }
+  const prog = gl.createProgram()!
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog)
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false
+  gl.useProgram(prog)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+  const p = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0)
+  const tex = (unidad: number, im: HTMLImageElement, nombre: string) => {
+    gl.activeTexture(gl.TEXTURE0 + unidad); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.uniform1i(gl.getUniformLocation(prog, nombre), unidad)
+  }
+  tex(0, img, 'img'); tex(1, msk, 'msk')
+  const uT = gl.getUniformLocation(prog, 't'), uE = gl.getUniformLocation(prog, 'esc'), uD = gl.getUniformLocation(prog, 'des')
+  const ajustar = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const w = Math.round(lienzo.clientWidth * dpr), h = Math.round(lienzo.clientHeight * dpr)
+    if (lienzo.width !== w || lienzo.height !== h) { lienzo.width = w; lienzo.height = h }
+    gl.viewport(0, 0, w, h)
+    // "cover" anclado al 30 % / 40 %: la imagen llena la ventana sin deformarse y no se mueve.
+    const ri = img.width / img.height, rv = w / h
+    const ex = rv > ri ? 1 : rv / ri, ey = rv > ri ? ri / rv : 1
+    gl.uniform2f(uE, ex, ey); gl.uniform2f(uD, (1 - ex) * 0.3, (1 - ey) * 0.4)
+  }
+  const t0 = performance.now()
+  const fotograma = (ahora: number) => {
+    if (!document.hidden) { ajustar(); gl.uniform1f(uT, (ahora - t0) / 1000); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) }
+    requestAnimationFrame(fotograma)
+  }
+  requestAnimationFrame(fotograma)
+  return true
+}
+
+// Reloj de arena animado (la arena cae y el reloj se da la vuelta), dibujado a la frecuencia del monitor.
+export function relojDeArena(lienzo: HTMLCanvasElement): () => void {
+  const ctx = lienzo.getContext('2d')!
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const W = 34, H = 50
+  lienzo.width = W * dpr; lienzo.height = H * dpr; lienzo.style.width = W + 'px'; lienzo.style.height = H + 'px'
+  let vivo = true
+  const ciclo = 3.2, giro = 0.55
+  const t0 = performance.now()
+  const dibujar = (ahora: number) => {
+    if (!vivo) return
+    const t = (ahora - t0) / 1000, f = t % (ciclo + giro)
+    const caida = Math.min(f / ciclo, 1), girando = f > ciclo ? (f - ciclo) / giro : 0
+    const ease = girando < 0.5 ? 2 * girando * girando : 1 - Math.pow(-2 * girando + 2, 2) / 2
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H)
+    ctx.translate(W / 2, H / 2); ctx.rotate(Math.PI * ease); ctx.translate(-W / 2, -H / 2)
+    const oro = ctx.createLinearGradient(0, 0, W, 0); oro.addColorStop(0, '#ffd36b'); oro.addColorStop(1, '#ff9a3c')
+    const arena = ctx.createLinearGradient(0, 0, 0, H); arena.addColorStop(0, '#ff7ac6'); arena.addColorStop(1, '#ff3fa4')
+    // Vidrio.
+    ctx.beginPath(); ctx.moveTo(7, 5); ctx.lineTo(27, 5); ctx.quadraticCurveTo(27, 18, 18.5, 25); ctx.quadraticCurveTo(27, 32, 27, 45)
+    ctx.lineTo(7, 45); ctx.quadraticCurveTo(7, 32, 15.5, 25); ctx.quadraticCurveTo(7, 18, 7, 5); ctx.closePath()
+    ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fill()
+    ctx.save(); ctx.clip()
+    ctx.fillStyle = arena
+    const arriba = 1 - caida
+    ctx.fillRect(0, 25 - 18 * arriba, W, 18 * arriba)                      // arena de arriba que baja
+    ctx.beginPath(); const alto = 3 + 15 * caida                           // montón de abajo que crece
+    ctx.moveTo(6, 45); ctx.lineTo(28, 45); ctx.lineTo(28, 45 - alto * 0.55); ctx.quadraticCurveTo(17, 45 - alto * 1.3, 6, 45 - alto * 0.55); ctx.fill()
+    if (caida < 1 && !girando) {                                           // hilo de arena con granos
+      ctx.fillRect(16.4, 24, 1.2, 21 - alto * 0.9)
+      for (let i = 0; i < 4; i++) { const y = 26 + ((t * 40 + i * 5) % (18 - alto * 0.6)); ctx.fillRect(16.2 + (i % 2) * 0.8, y, 1.2, 1.2) }
+    }
+    ctx.restore()
+    ctx.strokeStyle = 'rgba(255,230,180,.9)'; ctx.lineWidth = 1.4; ctx.stroke()
+    ctx.fillStyle = oro; ctx.fillRect(3, 2, 28, 3.5); ctx.fillRect(3, 44.5, 28, 3.5)
+    requestAnimationFrame(dibujar)
+  }
+  requestAnimationFrame(dibujar)
+  return () => { vivo = false }
+}
