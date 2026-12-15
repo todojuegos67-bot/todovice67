@@ -289,7 +289,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
         GAME_EXE,
         "custom.EXE",
         "larp-launcher.exe",
-        "vodka-launcher.exe",
+        "TodoVice67.exe",
         "file.INI",
         "file.DLL",
     ] {
@@ -353,7 +353,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
     }
     for name in [
         "larp-launcher.exe",
-        "vodka-launcher.exe",
+        "TodoVice67.exe",
         "file.INI",
         "missing.exe",
     ] {
