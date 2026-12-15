@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as abrirDialogo } from '@tauri-apps/plugin-dialog'
 import { ShaderStats } from '../shaderStats'
-import type { Bindings, BindingsPayload, Bootstrap, Config, Definition, Hardware, ProcessStatus, Values } from '../types'
+import type { UpdateInfo, UpdateProgress, Bindings, BindingsPayload, Bootstrap, Config, Definition, Hardware, ProcessStatus, Values } from '../types'
 
 type Fila =
   | { tipo: 'ajuste'; key: string; nombre: string }
@@ -127,6 +127,8 @@ const s = {
   componentesFaltan: 0,
   teclas: undefined as BindingsPayload | undefined,
   aviso: '',
+  actualizacion: undefined as UpdateInfo | undefined,
+  progresoAct: undefined as UpdateProgress | undefined,
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null
@@ -223,9 +225,15 @@ function pintar(): void {
     <div class="tv-sol"></div><div class="tv-destello"></div><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-agua"></div><div class="tv-brillo-logo"></div><div class="tv-viñeta"></div></div>
   <header class="tv-barra" data-tauri-drag-region>
     <span class="tv-version" data-tauri-drag-region>TodoVice 67 · v${esc(s.boot?.appVersion ?? '')}</span>
+    <button class="tv-act-boton" id="tv-act-buscar">${s.actualizacion?.updateAvailable ? '⬆ Actualizar' : 'Buscar actualizaciones'}</button>
     <button class="tv-ventana" id="tv-min" aria-label="Minimizar">—</button>
     <button class="tv-ventana tv-cerrar" id="tv-cerrar" aria-label="Cerrar">✕</button>
   </header>
+  ${s.actualizacion?.updateAvailable ? `<div class="tv-act-aviso" id="tv-act-aviso">
+    <div><b>¡Nueva versión ${esc(s.actualizacion.latestVersion)} disponible!</b>
+    <span>${s.progresoAct ? esc(progresoTexto()) : 'Tienes la ' + esc(s.actualizacion.currentVersion) + '. Se descarga de nuestro repositorio y tus ajustes se conservan.'}</span></div>
+    <button id="tv-act-instalar" ${s.progresoAct ? 'disabled' : ''}>${s.progresoAct ? 'Actualizando…' : 'Actualizar ahora'}</button>
+    <button class="tv-act-cerrar" id="tv-act-cerrar" aria-label="Más tarde">✕</button></div>` : ''}
   <section class="tv-panel">
     <button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button>
     ${enMarcha ? '<button class="tv-parar" id="tv-parar">Detener</button>' : ''}
@@ -273,6 +281,30 @@ function pintarShaders(): void {
   const pct = done != null && total ? Math.min(100, Math.floor(done * 100 / total)) : 0
   $('tv-sh-relleno')!.style.width = pct + '%'
   $('tv-sh-detalle')!.textContent = total ? `${pct}% · ${done!.toLocaleString('es')} / ${total.toLocaleString('es')}` : (s.proceso?.message || 'Empezando…')
+}
+
+function progresoTexto(): string {
+  const p = s.progresoAct!
+  return p.total ? `${p.message} · ${Math.floor(p.bytes * 100 / p.total)}%` : p.message
+}
+
+async function buscarActualizacion(avisar: boolean): Promise<void> {
+  try {
+    s.actualizacion = await invoke<UpdateInfo>('check_update')
+    if (avisar && !s.actualizacion.updateAvailable) aviso('Tienes la última versión (' + s.actualizacion.currentVersion + ').')
+    pintar()
+  } catch (e) { if (avisar) aviso('No se pudo comprobar: ' + String(e), true) }
+}
+
+async function instalarActualizacion(): Promise<void> {
+  if (s.proceso?.active) { aviso('Cierra el juego antes de actualizar.', true); return }
+  const inicio = 'Empezando…'
+  s.progresoAct = { stage: 'checking', message: inicio, bytes: 0, total: null }
+  pintar()
+  try {
+    // Descarga el zip de la release de todojuegos67-bot/todovice67, lo comprueba y reinicia el lanzador.
+    await invoke<UpdateInfo>('install_update', { larpExe: s.config.paths.larpExe, version: null })
+  } catch (e) { s.progresoAct = undefined; aviso(String(e), true); pintar() }
 }
 
 async function guardarConfig(): Promise<void> {
@@ -335,6 +367,9 @@ function aplicarPreset(id: string): void {
 }
 
 function conectar(): void {
+  $('tv-act-buscar')!.onclick = () => void (s.actualizacion?.updateAvailable ? instalarActualizacion() : buscarActualizacion(true))
+  const ai = $('tv-act-instalar'); if (ai) ai.onclick = () => void instalarActualizacion()
+  const ac = $('tv-act-cerrar'); if (ac) ac.onclick = () => $('tv-act-aviso')?.remove()
   $('tv-min')!.onclick = () => void getCurrentWindow().minimize()
   $('tv-cerrar')!.onclick = () => void getCurrentWindow().close()
   $('tv-jugar')!.onclick = () => void arrancar('play')
@@ -407,6 +442,10 @@ async function iniciar(): Promise<void> {
     for (const l of payload) cambio = s.shaders.ingest(l.text) || cambio
     if (cambio) pintarShaders()
   })
+  await listen<UpdateProgress>('update-progress', ({ payload }) => {
+    s.progresoAct = payload
+    const t = document.querySelector('#tv-act-aviso span'); if (t) t.textContent = progresoTexto()
+  })
   s.boot = await invoke<Bootstrap>('bootstrap')
   s.config = s.boot.config
   s.defs = new Map(s.boot.definitions.map(d => [d.key, d]))
@@ -421,6 +460,7 @@ async function iniciar(): Promise<void> {
   await cargarTeclas()
   pintar()
   void comprobarComponentes(false)
+  window.setTimeout(() => void buscarActualizacion(false), 1500)
   invoke<Hardware>('hardware_info').then(h => { s.hardware = h }).catch(() => {})
 }
 
