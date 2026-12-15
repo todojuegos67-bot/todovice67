@@ -1,0 +1,196 @@
+/* TodoVice 67 — lanzador minimalista, colores de Vice City (atardecer, neón rosa, violeta y dorado). */
+:root {
+  --tv-rosa: #ff3fa4;
+  --tv-violeta: #8b5cf6;
+  --tv-naranja: #ff9a3c;
+  --tv-oro: #ffd36b;
+  --tv-cian: #46e3ff;
+  --tv-cristal: rgba(28, 12, 42, 0.58);
+  --tv-borde: rgba(255, 140, 210, 0.35);
+  --tv-texto: #fff4fb;
+  --tv-suave: #e8c9e6;
+}
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; background: #1a0f24; color: var(--tv-texto);
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; user-select: none; }
+
+/* ---------- Fondo animado ---------- */
+.tv-fondo { position: fixed; inset: -20px; z-index: 0; --px: 0px; --py: 0px; }
+.tv-fondo img { width: 100%; height: 100%; object-fit: cover; object-position: 30% 40%;
+  transform: translate(var(--px), var(--py)) scale(1.04); transition: transform .6s cubic-bezier(.2,.7,.2,1);
+  animation: tv-respira 26s ease-in-out infinite alternate; image-rendering: auto; }
+@keyframes tv-respira { from { scale: 1; } to { scale: 1.025; } }
+/* Resplandor del sol de los 80 (arriba a la izquierda, detrás del logo). */
+.tv-sol { position: absolute; left: 13%; top: 3%; width: 22vw; height: 22vw; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255,214,120,.55), rgba(255,90,160,.18) 45%, transparent 70%);
+  mix-blend-mode: screen; animation: tv-latido 5s ease-in-out infinite; }
+@keyframes tv-latido { 50% { opacity: .55; transform: scale(1.08); } }
+/* Destellos sobre el agua de la bahía. */
+.tv-agua { position: absolute; left: 0; width: 58%; top: 56%; height: 13%; pointer-events: none; mix-blend-mode: screen; opacity: .7;
+  background: repeating-linear-gradient(100deg, transparent 0 22px, rgba(255,220,240,.22) 24px, transparent 28px 60px);
+  -webkit-mask: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+  animation: tv-olas 7s linear infinite; }
+@keyframes tv-olas { from { background-position: 0 0; } to { background-position: 240px 0; } }
+/* Barrido de luz por el logo TODOVICE 67. */
+.tv-brillo-logo { position: absolute; left: 6%; top: 14%; width: 42%; height: 18%; pointer-events: none; overflow: hidden; mix-blend-mode: overlay; }
+.tv-brillo-logo::after { content: ""; position: absolute; top: -50%; left: -40%; width: 25%; height: 200%; transform: rotate(18deg);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.85), transparent); animation: tv-barrido 6s ease-in-out infinite; }
+@keyframes tv-barrido { 0%, 55% { left: -40%; } 100% { left: 130%; } }
+.tv-viñeta { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(20,6,32,.55), transparent 45%), linear-gradient(0deg, rgba(20,6,32,.6), transparent 35%); }
+
+/* ---------- Barra de ventana ---------- */
+.tv-barra { position: fixed; top: 0; left: 0; right: 0; height: 38px; z-index: 5; display: flex; align-items: center; padding-left: 16px; }
+.tv-version { flex: 1; font-size: 12px; letter-spacing: .08em; color: var(--tv-suave); opacity: .8; text-transform: uppercase; }
+.tv-ventana { width: 46px; height: 38px; border: 0; background: transparent; color: var(--tv-texto); font-size: 14px; cursor: pointer; }
+.tv-ventana:hover { background: rgba(255,255,255,.12); }
+.tv-cerrar:hover { background: #e81160; }
+
+/* ---------- Panel izquierdo (abajo, sin tapar logo ni personajes) ---------- */
+.tv-panel { position: fixed; left: 4.5%; bottom: 6%; z-index: 4; width: min(380px, 32vw); display: flex; flex-direction: column; gap: 12px; }
+.tv-jugar { height: 64px; border: 0; border-radius: 14px; cursor: pointer; font: 900 28px/1 "Segoe UI Black", "Segoe UI", sans-serif;
+  letter-spacing: .14em; color: #fff; text-shadow: 0 2px 10px rgba(120,0,60,.6);
+  background: linear-gradient(100deg, var(--tv-rosa), var(--tv-naranja) 55%, var(--tv-oro));
+  box-shadow: 0 0 0 1px rgba(255,255,255,.25) inset, 0 8px 30px rgba(255,63,164,.45);
+  transition: transform .15s, box-shadow .25s, filter .2s; position: relative; overflow: hidden; }
+.tv-jugar::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%);
+  transform: translateX(-120%); animation: tv-reflejo 4.5s ease-in-out infinite; }
+@keyframes tv-reflejo { 0%, 60% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+.tv-jugar:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgba(255,255,255,.35) inset, 0 10px 40px rgba(255,63,164,.7); filter: saturate(1.15); }
+.tv-jugar:disabled { cursor: default; filter: grayscale(.25) brightness(.9); }
+.tv-parar { align-self: flex-start; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--tv-borde); background: var(--tv-cristal); color: var(--tv-texto); cursor: pointer; }
+
+.tv-fila { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; font-size: 14px; }
+.tv-fila > span { color: var(--tv-suave); }
+.tv-preset { background: var(--tv-cristal); border: 1px solid var(--tv-borde); border-radius: 12px; backdrop-filter: blur(14px) saturate(1.3); }
+select, .tv-fila button, .tv-desplegar, .tv-avanzado {
+  font: 600 13px "Segoe UI", sans-serif; color: var(--tv-texto); background: rgba(255,255,255,.08);
+  border: 1px solid rgba(255,255,255,.18); border-radius: 9px; padding: 7px 10px; cursor: pointer; transition: border-color .2s, box-shadow .2s, background .2s; }
+select { min-width: 170px; max-width: 58%; appearance: none; padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--tv-oro) 50%), linear-gradient(135deg, var(--tv-oro) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+select option { background: #2a1238; color: #fff; }
+select:hover, select:focus, .tv-fila button:hover, .tv-desplegar:hover, .tv-avanzado:hover {
+  border-color: var(--tv-rosa); box-shadow: 0 0 14px rgba(255,63,164,.45); outline: none; }
+.tv-desplegar { align-self: stretch; text-align: left; padding: 11px 14px; font-size: 15px; background: var(--tv-cristal); backdrop-filter: blur(14px); border-color: var(--tv-borde); border-radius: 12px; }
+.tv-desplegar span { float: right; color: var(--tv-oro); transition: transform .25s; display: inline-block; }
+.tv-desplegar[aria-expanded="true"] span { transform: rotate(180deg); }
+input[type=range] { accent-color: var(--tv-rosa); width: 52%; }
+
+.tv-aviso { padding: 9px 12px; border-radius: 10px; font-size: 13px; background: var(--tv-cristal); border: 1px solid var(--tv-borde); backdrop-filter: blur(12px); }
+.tv-aviso.error { border-color: #ff5b7a; color: #ffd6de; }
+
+/* ---------- Barra de shaders con reloj de arena ---------- */
+.tv-shaders { display: flex; gap: 14px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--tv-cristal);
+  border: 1px solid var(--tv-borde); backdrop-filter: blur(14px); }
+.tv-shaders[hidden] { display: none; }
+.tv-shaders-txt { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.tv-shaders-txt b { color: var(--tv-oro); letter-spacing: .04em; }
+.tv-pista { height: 8px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; }
+.tv-relleno { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--tv-cian), var(--tv-violeta), var(--tv-rosa), var(--tv-oro));
+  background-size: 300% 100%; animation: tv-flujo 3s linear infinite; transition: width .4s; box-shadow: 0 0 12px rgba(255,63,164,.6); }
+@keyframes tv-flujo { to { background-position: 300% 0; } }
+.tv-reloj { position: relative; width: 26px; height: 38px; animation: tv-gira 4s cubic-bezier(.7,0,.3,1) infinite; }
+.tv-reloj::before, .tv-reloj::after { content: ""; position: absolute; left: -2px; right: -2px; height: 3px; border-radius: 2px; background: var(--tv-oro); }
+.tv-reloj::before { top: 0; } .tv-reloj::after { bottom: 0; }
+.tv-arena-arriba, .tv-arena-abajo { position: absolute; left: 3px; right: 3px; height: 15px; border: 2px solid rgba(255,211,107,.9); }
+.tv-arena-arriba { top: 3px; border-radius: 2px 2px 50% 50%; background: linear-gradient(transparent 0, transparent var(--n, 0%), var(--tv-rosa) var(--n, 0%));
+  animation: tv-vacia 4s linear infinite; }
+.tv-arena-abajo { bottom: 3px; border-radius: 50% 50% 2px 2px; background: linear-gradient(transparent var(--l, 100%), var(--tv-rosa) var(--l, 100%));
+  animation: tv-llena 4s linear infinite; }
+.tv-hilo { position: absolute; left: 12px; top: 17px; width: 2px; height: 6px; background: var(--tv-rosa); animation: tv-cae .25s linear infinite; }
+@property --n { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+@property --l { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+@keyframes tv-vacia { 0% { --n: 10%; } 85%, 100% { --n: 100%; } }
+@keyframes tv-llena { 0% { --l: 100%; } 85%, 100% { --l: 20%; } }
+@keyframes tv-cae { 50% { opacity: .3; } }
+@keyframes tv-gira { 0%, 85% { transform: rotate(0); } 100% { transform: rotate(180deg); } }
+
+/* ---------- Cajón de opciones (se despliega encima, translúcido) ---------- */
+.tv-cajon { position: fixed; z-index: 6; left: calc(4.5% + min(380px, 32vw) + 18px); bottom: 6%; top: 60px; width: min(460px, 40vw);
+  display: flex; flex-direction: column; border-radius: 16px; background: rgba(24, 10, 38, .72); border: 1px solid var(--tv-borde);
+  backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 20px 60px rgba(0,0,0,.45); animation: tv-entra .28s cubic-bezier(.2,.8,.2,1); }
+.tv-cajon[hidden] { display: none; }
+@keyframes tv-entra { from { opacity: 0; transform: translateX(-14px) scale(.98); } }
+.tv-cajon-cab { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,.1); }
+.tv-cajon-cab b { font-size: 16px; letter-spacing: .06em; background: linear-gradient(90deg, var(--tv-cian), var(--tv-rosa), var(--tv-oro));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.tv-cajon-cab button { border: 0; background: transparent; color: var(--tv-texto); font-size: 16px; cursor: pointer; }
+.tv-cajon-cuerpo { overflow: auto; padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+.tv-cajon-cuerpo::-webkit-scrollbar { width: 8px; } .tv-cajon-cuerpo::-webkit-scrollbar-thumb { background: rgba(255,63,164,.45); border-radius: 8px; }
+.tv-grupo { border-radius: 11px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); }
+.tv-grupo summary { list-style: none; cursor: pointer; padding: 11px 14px; font-weight: 700; font-size: 14px; display: flex; justify-content: space-between; }
+.tv-grupo summary::after { content: "▾"; color: var(--tv-oro); transition: transform .25s; }
+.tv-grupo[open] summary::after { transform: rotate(180deg); }
+.tv-grupo[open] summary { color: var(--tv-oro); }
+.tv-grupo .tv-fila { padding: 7px 14px; }
+.tv-ruta code { flex: 1; font-size: 12px; color: var(--tv-cian); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.tv-avanzado { margin-top: 6px; background: transparent; color: var(--tv-suave); }
+
+/* ======== Nitidez del texto ======== */
+html { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; font-synthesis: none; }
+.tv-fila, .tv-desplegar, select, .tv-grupo summary { font-size: 14.5px; letter-spacing: .01em; }
+.tv-fila > span { color: #f6e4f3; font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,.55); }
+.tv-grupo summary, .tv-desplegar, .tv-preset span { text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+/* El cristal difumina solo el fondo; el texto va en su propia capa nítida. */
+.tv-preset, .tv-desplegar, .tv-cajon, .tv-shaders, .tv-aviso { transform: translateZ(0); }
+
+/* ======== Entrada animada ======== */
+.tv-panel > * { animation: tv-sube .7s cubic-bezier(.2,.8,.2,1) both; }
+.tv-panel > *:nth-child(1) { animation-delay: .15s; } .tv-panel > *:nth-child(2) { animation-delay: .25s; }
+.tv-panel > *:nth-child(3) { animation-delay: .35s; } .tv-panel > *:nth-child(4) { animation-delay: .45s; }
+@keyframes tv-sube { from { opacity: 0; transform: translateY(24px); filter: blur(6px); } }
+.tv-fondo { animation: tv-aparece 1.2s ease-out both; }
+@keyframes tv-aparece { from { opacity: 0; filter: brightness(1.6) saturate(.6); } }
+.tv-grupo[open] .tv-fila { animation: tv-fila .35s cubic-bezier(.2,.8,.2,1) both; }
+.tv-grupo[open] .tv-fila:nth-child(n+3) { animation-delay: .03s; } .tv-grupo[open] .tv-fila:nth-child(n+5) { animation-delay: .06s; }
+.tv-grupo[open] .tv-fila:nth-child(n+7) { animation-delay: .09s; } .tv-grupo[open] .tv-fila:nth-child(n+9) { animation-delay: .12s; }
+@keyframes tv-fila { from { opacity: 0; transform: translateX(-10px); } }
+.tv-grupo .tv-fila { border-radius: 8px; transition: background .2s; }
+.tv-grupo .tv-fila:hover { background: rgba(255,63,164,.10); }
+.tv-grupo { transition: border-color .3s, box-shadow .3s; }
+.tv-grupo[open] { border-color: rgba(255,140,210,.35); box-shadow: 0 0 22px rgba(255,63,164,.12) inset; }
+
+/* ======== Borde de neón animado en JUGAR y en el cajón ======== */
+.tv-jugar { animation: tv-sube .7s cubic-bezier(.2,.8,.2,1) .15s both, tv-pulso 2.8s ease-in-out 1s infinite; }
+@keyframes tv-pulso { 50% { box-shadow: 0 0 0 1px rgba(255,255,255,.3) inset, 0 8px 46px rgba(255,63,164,.8), 0 0 70px rgba(255,180,90,.35); } }
+.tv-cajon::before { content: ""; position: absolute; inset: -1px; border-radius: 17px; padding: 1px; pointer-events: none;
+  background: conic-gradient(from var(--giro), transparent 0 60%, var(--tv-cian), var(--tv-rosa), var(--tv-oro), transparent 85%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: tv-rota 6s linear infinite; }
+@property --giro { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes tv-rota { to { --giro: 360deg; } }
+
+/* ======== Destello del sol y partículas de luz ======== */
+.tv-destello { position: absolute; left: 22%; top: 9%; width: 60vw; height: 3px; pointer-events: none; mix-blend-mode: screen;
+  background: linear-gradient(90deg, transparent, rgba(255,230,170,.0) 10%, rgba(255,230,170,.55) 50%, transparent);
+  filter: blur(1px); transform-origin: left center; animation: tv-flare 9s ease-in-out infinite; }
+@keyframes tv-flare { 0%, 100% { opacity: .15; transform: rotate(8deg) scaleX(.6); } 50% { opacity: .55; transform: rotate(11deg) scaleX(1); } }
+.tv-particulas { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.tv-particulas i { position: absolute; bottom: -10px; width: 6px; height: 6px; border-radius: 50%; mix-blend-mode: screen;
+  background: radial-gradient(circle, rgba(255,235,200,.95), rgba(255,120,190,.35) 60%, transparent 70%);
+  animation: tv-flota linear infinite; opacity: 0; }
+@keyframes tv-flota { 10% { opacity: .9; } 90% { opacity: .6; } to { transform: translate(var(--dx, 40px), -105vh) scale(.6); opacity: 0; } }
+.tv-particulas i:nth-child(1) { left: 4%; animation-duration: 19s; animation-delay: -2s; --dx: 60px; }
+.tv-particulas i:nth-child(2) { left: 11%; animation-duration: 24s; animation-delay: -9s; width: 4px; height: 4px; }
+.tv-particulas i:nth-child(3) { left: 17%; animation-duration: 21s; animation-delay: -14s; --dx: -30px; }
+.tv-particulas i:nth-child(4) { left: 23%; animation-duration: 27s; animation-delay: -5s; width: 9px; height: 9px; }
+.tv-particulas i:nth-child(5) { left: 29%; animation-duration: 18s; animation-delay: -11s; }
+.tv-particulas i:nth-child(6) { left: 35%; animation-duration: 25s; animation-delay: -1s; --dx: 80px; width: 3px; height: 3px; }
+.tv-particulas i:nth-child(7) { left: 41%; animation-duration: 22s; animation-delay: -16s; }
+.tv-particulas i:nth-child(8) { left: 47%; animation-duration: 29s; animation-delay: -7s; width: 7px; height: 7px; --dx: -50px; }
+.tv-particulas i:nth-child(9) { left: 53%; animation-duration: 20s; animation-delay: -13s; }
+.tv-particulas i:nth-child(10) { left: 59%; animation-duration: 26s; animation-delay: -3s; width: 4px; height: 4px; }
+.tv-particulas i:nth-child(11) { left: 65%; animation-duration: 23s; animation-delay: -18s; --dx: 30px; }
+.tv-particulas i:nth-child(12) { left: 71%; animation-duration: 28s; animation-delay: -10s; width: 8px; height: 8px; }
+.tv-particulas i:nth-child(13) { left: 77%; animation-duration: 19s; animation-delay: -6s; }
+.tv-particulas i:nth-child(14) { left: 83%; animation-duration: 24s; animation-delay: -15s; --dx: -70px; }
+.tv-particulas i:nth-child(15) { left: 89%; animation-duration: 21s; animation-delay: -4s; width: 5px; height: 5px; }
+.tv-particulas i:nth-child(16) { left: 94%; animation-duration: 27s; animation-delay: -12s; }
+.tv-particulas i:nth-child(17) { left: 8%; animation-duration: 30s; animation-delay: -20s; width: 10px; height: 10px; filter: blur(2px); }
+.tv-particulas i:nth-child(18) { left: 62%; animation-duration: 32s; animation-delay: -24s; width: 12px; height: 12px; filter: blur(3px); }
+
+/* ======== Detalles de interacción ======== */
+.tv-fila button:active, .tv-desplegar:active, .tv-jugar:active:not(:disabled) { transform: scale(.97); }
+select:focus { box-shadow: 0 0 0 2px rgba(255,63,164,.5), 0 0 18px rgba(255,63,164,.45); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

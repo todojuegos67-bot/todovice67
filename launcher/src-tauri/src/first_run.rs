@@ -33,6 +33,12 @@ pub(crate) fn resolve_game_path(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
     }
     #[cfg(windows)]
     {
+        // TodoVice 67: si eligen la carpeta de arriba y el juego esta en `_game`, usar esa.
+        let path = if !path.join(config::GAME_EXE).is_file() && path.join("_game").join(config::GAME_EXE).is_file() {
+            path.join("_game")
+        } else {
+            path
+        };
         reply(config::validate_path("gameDir", &path))?;
         let file = path.join(config::GAME_EXE);
         Ok((path, file))

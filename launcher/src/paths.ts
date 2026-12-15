@@ -120,10 +120,11 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
   let saved = false
   try {
     let gameFile: string | undefined
-    if (key === 'gameDir' && state.config.linux) {
+    if (key === 'gameDir') {
+      // TodoVice 67: tambien acepta la carpeta de arriba si el juego esta en su subcarpeta _game.
       const resolved = await invoke<[string, string]>('resolve_game_path', { path: value })
       value = resolved[0]
-      gameFile = resolved[1]
+      if (state.config.linux) gameFile = resolved[1]
     } else await invoke<void>('check_path', { key, path: value })
     if (revision === state.updateRevision && (key === 'dataDir' || key === 'bindings' || key === 'gameDir')) {
       await flushPendingWrites()

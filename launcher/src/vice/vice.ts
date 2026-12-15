@@ -1,0 +1,429 @@
+// TodoVice 67 — lanzador propio (minimalista, estilo TodoSouls).
+// Usa el mismo núcleo y los mismos comandos del backend que el panel de VODKA:
+// bootstrap, load/save_settings, save_config, start/stop_process, install_runtimes.
+import './vice.css'
+import fondo from './fondo.webp'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { open as abrirDialogo } from '@tauri-apps/plugin-dialog'
+import { ShaderStats } from '../shaderStats'
+import type { Bindings, BindingsPayload, Bootstrap, Config, Definition, Hardware, ProcessStatus, Values } from '../types'
+
+type Fila =
+  | { tipo: 'ajuste'; key: string; nombre: string }
+  | { tipo: 'lanzamiento'; key: string; nombre: string; opciones: [string, string][] }
+
+const A = (key: string, nombre: string): Fila => ({ tipo: 'ajuste', key, nombre })
+const L = (key: string, nombre: string, opciones: [string, string][]): Fila => ({ tipo: 'lanzamiento', key, nombre, opciones })
+const SN: [string, string][] = [['true', 'Sí'], ['false', 'No']]
+const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
+
+// Todas las opciones de VODKA, ordenadas por apartados y en español.
+const grupos: { id: string; titulo: string; filas: Fila[] }[] = [
+  { id: 'pantalla', titulo: 'Resolución y pantalla', filas: [
+    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), A('frame_rate', 'Límite de FPS'), A('hdr', 'HDR'),
+    L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
+    L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
+  ] },
+  { id: 'reescalado', titulo: 'Reescalado', filas: [
+    A('upscaler', 'Reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpening', 'Nitidez'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
+    L('dlssPreset', 'Modelo de DLSS', [['default', 'Predeterminado (K)'], ['M', 'M'], ['L', 'L'], ['K', 'K']]),
+    A('ray_reconstruction', 'Ray Reconstruction'), A('neural_rendering', 'Neural Rendering (DLSS 5)'), A('neural_rendering_scale', 'Resolución de Neural Rendering'),
+    A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal'), A('sharpen_intensity', 'Nitidez del juego'),
+  ] },
+  { id: 'fg', titulo: 'Frame generation y anti-lag', filas: [
+    A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (NVIDIA Reflex)'),
+    A('frame_warp', 'Reflex 2 Frame Warp'), A('frame_warp_reach', 'Alcance de Frame Warp'), L('useMfgUnlocker', 'Desbloqueo multi-FG (RTX 40)', SN),
+  ] },
+  { id: 'calidad', titulo: 'Opciones gráficas del juego', filas: [
+    L('console', 'Perfil base', [['series-s', 'Series S (ligero)'], ['series-x', 'Series X (calidad)']]),
+    A('graphics_quality_preset', 'Preset interno del juego'), A('lighting_quality', 'Iluminación'), A('global_illumination_quality', 'Iluminación global'),
+    A('reflection_quality', 'Reflejos'), A('mirror_quality', 'Espejos'), A('volumetrics_quality', 'Volumétricos'), A('volumetrics_lighting_quality', 'Luz volumétrica'),
+    A('volumetrics_raymarch_resolution_unclamped', 'Volumétricos a resolución completa'), A('particle_quality', 'Partículas'), A('decal_quality', 'Calcomanías'),
+    A('tessellation', 'Teselación'), A('pom_quality', 'Relieve (parallax)'), A('subsurface_scatter_quality', 'Piel (subsurface)'), A('alpha_transmission', 'Luz a través de superficies'),
+    A('deepsurface_quality', 'Superficies profundas'), A('tree_quality', 'Árboles'), A('tree_tessellation_enabled', 'Teselación de árboles'), A('imposter_quality', 'Impostores lejanos'),
+    A('timecycle_quality', 'Ciclo día/noche'), A('fur_display_quality', 'Pelaje'), A('hair_simulation_quality', 'Simulación de pelo'), A('hair_gpu_memory_budget', 'Memoria para el pelo'),
+    A('damage_models_enabled', 'Modelos de daño'), A('ssro_sample_count', 'Muestras en pantalla'), A('lens_flares_screen_res_div_exponent', 'Resolución de destellos'),
+    A('vrs_enabled', 'Sombreado variable (VRS)'), A('map_msaa', 'Antialiasing del mapa'),
+  ] },
+  { id: 'sombras', titulo: 'Sombras y trazado de rayos', filas: [
+    A('directional_shadow_quality', 'Sombras del sol'), A('local_shadow_quality', 'Sombras locales'), A('directional_screen_space_shadow_quality', 'Sombras del sol en pantalla'),
+    A('shadow_soft_shadows', 'Sombras suaves'), A('shadow_long_shadows', 'Sombras largas'), A('shadow_grass_shadows', 'Sombras de la hierba'),
+    A('shadow_particle_shadows', 'Sombras de partículas'), A('shadow_alpha_shadow_quality', 'Sombras translúcidas'), A('shadow_alpha_tinted_shadows', 'Sombras translúcidas de color'),
+    A('world_height_shadow_quality', 'Sombras del terreno'), A('rt_directional_shadows', 'Sombras del sol con RT'), A('rt_local_shadows', 'Sombras locales con RT'),
+    A('rt_dynamic_shadows', 'Sombras en movimiento con RT'), A('rt_lod_light_shadows', 'Luces lejanas con RT'), A('bvh_quality', 'Calidad de estructura RT'),
+  ] },
+  { id: 'texturas', titulo: 'Texturas y distancia de dibujado', filas: [
+    A('texture_quality', 'Texturas'), A('texture_detail', 'Detalle de texturas'), A('texture_streaming_quality', 'Carga de texturas'), A('manual_mip_bias', 'Nitidez de texturas (mip)'),
+    A('max_tex_upgrades_per_frame', 'Mejoras de textura por fotograma'), A('ped_max_texture_quality', 'Texturas de personas'), A('ped_prop_max_texture_quality', 'Texturas de accesorios'),
+    A('vehicle_max_texture_quality', 'Texturas de vehículos'), A('weapon_max_texture_quality', 'Texturas de armas'), A('decoration_resolution_shift', 'Texturas decorativas'),
+    A('draw_scale', 'Distancia de dibujado'), A('lod_scale', 'Detalle de objetos a distancia'), A('grass_lod', 'Distancia de la hierba'), A('small_cull_threshold', 'Ocultar objetos pequeños'),
+    A('vehicle_lod_bias', 'Detalle de vehículos'), A('vehicle_hd_count', 'Vehículos en alta calidad'),
+    A('tex_lod_scale_global', 'Distancia de texturas (todas)'), A('tex_lod_scale_buildings', 'Distancia de texturas: edificios'), A('tex_lod_scale_objects', 'Distancia de texturas: objetos'),
+    A('tex_lod_scale_hd', 'Distancia de texturas: modelos HD'), A('tex_lod_scale_orphan_hd', 'Distancia de texturas: HD sueltos'), A('tex_lod_scale_mat_high', 'Distancia de texturas: material alto'),
+    A('tex_lod_scale_mat_med', 'Distancia de texturas: material medio'), A('tex_lod_scale_mat_low', 'Distancia de texturas: material bajo'), A('tex_lod_scale_lod', 'Distancia de texturas: lejanas'),
+    A('tex_lod_scale_slod1', 'Muy lejanas 1'), A('tex_lod_scale_slod2', 'Muy lejanas 2'), A('tex_lod_scale_slod3', 'Muy lejanas 3'), A('tex_lod_scale_slod4', 'Muy lejanas 4'),
+  ] },
+  { id: 'agua', titulo: 'Agua', filas: [
+    A('water_quality', 'Agua'), A('water_lighting_quality', 'Luz del agua'), A('water_simulation_quality', 'Simulación del agua'), A('water_surface_wave_sim_quality', 'Olas'),
+    A('water_tessellation_quality', 'Teselación del agua'), A('water_reflection_ssr', 'Reflejos en pantalla del agua'), A('water_reflection_res_x', 'Ancho de reflejos'), A('water_reflection_res_y', 'Alto de reflejos'),
+  ] },
+  { id: 'mundo', titulo: 'Mundo y población', filas: [
+    A('crowd_density', 'Densidad de gente'), A('traffic_density', 'Densidad de tráfico'),
+    L('weatherFix', 'Arreglo del clima dinámico', NS), L('rainFix', 'Arreglo de la lluvia', NS), A('rain_fix', 'Arreglo de lluvia (F10)'),
+  ] },
+  { id: 'efectos', titulo: 'Efectos', filas: [
+    A('motion_blur', 'Desenfoque de movimiento'), A('motion_blur_limit', 'Límite del desenfoque'), A('motion_blur_scale', 'Intensidad del desenfoque'),
+    A('depth_of_field', 'Profundidad de campo'), A('vignette', 'Viñeta'), A('aim_vignette', 'Viñeta al apuntar y correr'), A('dark_edges', 'Bordes oscuros'), A('heat_haze', 'Calima'),
+  ] },
+  { id: 'juego', titulo: 'Juego', filas: [
+    A('first_person', 'Primera persona'), A('first_person_fov', 'Campo de visión (1.ª persona)'),
+    L('gameLanguage', 'Idioma del juego', [['auto', 'El de Windows'], ['es-ES', 'Español (España)'], ['es-MX', 'Español (Latinoamérica)'], ['en-US', 'English'], ['fr-FR', 'Français'], ['de-DE', 'Deutsch'], ['it-IT', 'Italiano'], ['pt-BR', 'Português (Brasil)'], ['pt-PT', 'Português (Portugal)']]),
+    L('skipIntro', 'Saltar intros', SN), L('ultimateEdition', 'Ultimate Edition', NS), L('viceCityPack', 'Pack Vice City', NS),
+  ] },
+  { id: 'rendimiento', titulo: 'Rendimiento y sistema', filas: [
+    L('subrenderWorkers', 'Hilos de render', [['0', 'Automático'], ['5', '5'], ['6', '6'], ['7', '7'], ['8', '8']]),
+    L('asyncCompute', 'Cola de cómputo asíncrono', SN), A('async_compute_enabled', 'Cómputo asíncrono del juego'), A('transfer_queues_enabled', 'Colas de transferencia'),
+    L('prepareMode', 'Preparación de shaders', [['full', 'Completa'], ['balanced', 'Equilibrada'], ['fast', 'Rápida']]), L('lazyPipelines', 'Compilar al vuelo', NS),
+    A('desired_fps', 'FPS objetivo del juego'), L('perfOverlay', 'Métricas en pantalla', NS), A('panel_scale', 'Tamaño de las métricas'),
+    L('hidePipelineBanner', 'Ocultar aviso de compilación', NS), L('autoMinimize', 'Minimizar el lanzador al jugar', SN),
+    L('disableNativeMods', 'Desactivar mods nativos', NS), L('gpuCrashDiagnostics', 'Diagnóstico de cuelgues de GPU', NS),
+  ] },
+  { id: 'mando', titulo: 'Mando de PlayStation', filas: [
+    L('dsInput', 'Entrada', [['auto', 'Automática'], ['native', 'Nativa'], ['sdl', 'SDL']]), L('dsTriggers', 'Gatillos adaptativos', SN), L('dsHaptics', 'Vibración háptica (USB)', SN),
+  ] },
+]
+
+// Presets gráficos: NO tocan el reescalador, su calidad ni la frame generation (los elige el jugador).
+const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shadow_quality', 'lighting_quality',
+  'reflection_quality', 'volumetrics_quality', 'water_quality', 'particle_quality'] as const
+type Preset = { id: string; nombre: string; consola: string; nivel: string; texturas: string; distancia: string; densidad: string }
+const presets: Preset[] = [
+  { id: 'extremo', nombre: 'Extremo', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '125%', densidad: '100%' },
+  { id: 'ultra', nombre: 'Ultra', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '100%', densidad: '100%' },
+  { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '100%', densidad: '85%' },
+  { id: 'medio', nombre: 'Medio', consola: 'series-s', nivel: 'medium', texturas: 'full', distancia: '90%', densidad: '75%' },
+  { id: 'bajo', nombre: 'Bajo (PC modesto)', consola: 'series-s', nivel: 'low', texturas: '1 level down', distancia: '80%', densidad: '50%' },
+]
+
+const textos: Record<string, string> = {
+  default: 'Predeterminado', off: 'No', on: 'Sí', boost: 'Sí + Boost', borderless: 'Ventana sin bordes', windowed: 'Ventana',
+  native: 'Nativa (DLAA)', 'ultra quality': 'Ultra calidad', quality: 'Calidad', balanced: 'Equilibrado', performance: 'Rendimiento',
+  'ultra performance': 'Ultra rendimiento', dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', xess: 'Intel XeSS', low: 'Bajo', medium: 'Medio',
+  high: 'Alto', ultra: 'Ultra', full: 'Completo', '1 level down': '1 nivel menos', '2 levels down': '2 niveles menos',
+}
+const texto = (v: string) => textos[v] ?? v
+
+const s = {
+  boot: undefined as Bootstrap | undefined,
+  config: undefined as unknown as Config,
+  defs: new Map<string, Definition>(),
+  valores: {} as Values,
+  hardware: undefined as Hardware | undefined,
+  proceso: undefined as ProcessStatus | undefined,
+  shaders: new ShaderStats(),
+  jugarTrasShaders: false,
+  componentesFaltan: 0,
+  teclas: undefined as BindingsPayload | undefined,
+  aviso: '',
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null
+const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+const preparado = () => { try { return localStorage.getItem('tv67.shaders') === s.config.paths.gameDir } catch { return false } }
+const marcarPreparado = () => { try { localStorage.setItem('tv67.shaders', s.config.paths.gameDir) } catch { /* sesión */ } }
+
+function aviso(t: string, error = false): void {
+  s.aviso = t
+  const el = $('tv-aviso')
+  if (el) { el.textContent = t; el.hidden = !t; el.classList.toggle('error', error) }
+}
+
+const valor = (key: string) => s.valores[key] ?? 'default'
+function lanzamiento(key: string): string { return String((s.config.launch as unknown as Record<string, unknown>)[key]) }
+
+function opcionesSelect(actual: string, opciones: [string, string][]): string {
+  return opciones.map(([v, n]) => `<option value="${esc(v)}"${v === actual ? ' selected' : ''}>${esc(n)}</option>`).join('')
+}
+
+function filaHtml(f: Fila): string {
+  if (f.tipo === 'lanzamiento') {
+    return `<label class="tv-fila"><span>${esc(f.nombre)}</span>
+      <select data-lanz="${f.key}">${opcionesSelect(lanzamiento(f.key), f.opciones)}</select></label>`
+  }
+  const def = s.defs.get(f.key)
+  if (!def) return ''
+  const ops: [string, string][] = [['default', texto('default')], ...def.choices.map(c => [c, texto(c)] as [string, string])]
+  return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(f.nombre)}</span>
+    <select data-ajuste="${f.key}">${opcionesSelect(valor(f.key), ops)}</select></label>`
+}
+
+function tecladoHtml(): string {
+  const b = s.teclas?.bindings
+  if (!b) return `<details class="tv-grupo"><summary>Teclado y ratón</summary><div class="tv-fila"><span>${esc(s.teclas?.error || 'Elige primero la carpeta del juego.')}</span></div></details>`
+  const sel = (k: keyof Bindings, ops: [string, string][]) => `<select data-tecla="${k}">${opcionesSelect(String(b[k]), ops)}</select>`
+  const sino: [string, string][] = [['true', 'Sí'], ['false', 'No']]
+  return `<details class="tv-grupo"><summary>Teclado y ratón</summary>
+    <label class="tv-fila"><span>Iconos de botones</span>${sel('prompts', [['auto', 'Automático'], ['keys', 'Teclado'], ['xbox', 'Xbox'], ['playstation', 'PlayStation']])}</label>
+    <label class="tv-fila"><span>Sensibilidad del ratón</span><input type="range" data-tecla-num="aimSensitivity" min="0.0001" max="0.01" step="0.0001" value="${b.aimSensitivity}"></label>
+    <label class="tv-fila"><span>Puntería 1:1 con ratón</span>${sel('nativeAim', sino)}</label>
+    <label class="tv-fila"><span>Invertir eje Y</span>${sel('invertY', [['false', 'No'], ['true', 'Sí']])}</label>
+    <label class="tv-fila"><span>Correr</span>${sel('sprintMode', [['click', 'Pulsar'], ['hold', 'Mantener'], ['tap', 'Toques'], ['holda', 'Mantener (alt.)']])}</label>
+    <label class="tv-fila"><span>Conducir con teclado</span>${sel('keyboardDriving', sino)}</label>
+    <label class="tv-fila"><span>Rueda cambia de arma</span>${sel('wheelWeaponSwitch', sino)}</label>
+    <div class="tv-fila"><span>Asignar teclas</span><button id="tv-teclas-avanzado">Cambiar teclas</button></div>
+  </details>`
+}
+
+async function cargarTeclas(): Promise<void> {
+  if (!s.config.paths.gameDir) return
+  const { bindings, gameDir, dataDir } = s.config.paths
+  try { s.teclas = await invoke<BindingsPayload>('load_bindings', { bindingsPath: bindings, gameDir, dataDir }) } catch (e) { s.teclas = { source: { path: '', digest: null }, bindings: null, error: String(e) } }
+}
+
+async function guardarTeclas(): Promise<void> {
+  if (!s.teclas?.bindings) return
+  const { bindings, gameDir, dataDir } = s.config.paths
+  const r = await invoke<BindingsPayload>('save_bindings', { bindingsPath: bindings, gameDir, dataDir, expected: s.teclas.source, bindings: s.teclas.bindings })
+  s.teclas = r
+  if (r.source.path && s.config.paths.bindings !== r.source.path) { s.config.paths.bindings = r.source.path; await guardarConfig() }
+}
+
+// Busca GTA VI en todos los discos para que el jugador no tenga que elegir nada.
+async function buscarJuego(): Promise<boolean> {
+  const nombres = ['Grand Theft Auto VI', 'GTA VI', 'GTA 6', 'GTAVI', 'GTA6', 'Games\\Grand Theft Auto VI', 'Juegos\\Grand Theft Auto VI']
+  for (const letra of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+    for (const n of nombres) {
+      try {
+        const [carpeta] = await invoke<[string, string]>('resolve_game_path', { path: `${letra}:\\${n}` })
+        s.config.paths.gameDir = carpeta
+        await guardarConfig()
+        return true
+      } catch { /* no está aquí */ }
+    }
+  }
+  return false
+}
+
+function presetActual(): string {
+  for (const p of presets) {
+    if (lanzamiento('console') === p.consola && valor('texture_detail') === p.texturas && valor('draw_scale') === p.distancia &&
+      calidades.every(k => valor(k) === p.nivel)) return p.id
+  }
+  return 'personalizado'
+}
+
+function pintar(): void {
+  const app = document.getElementById('app')!
+  const listo = !!s.config.paths.gameDir
+  const enMarcha = !!s.proceso?.active
+  app.innerHTML = `
+  <div class="tv-fondo"><img src="${fondo}" alt="" draggable="false">
+    <div class="tv-sol"></div><div class="tv-destello"></div><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-agua"></div><div class="tv-brillo-logo"></div><div class="tv-viñeta"></div></div>
+  <header class="tv-barra" data-tauri-drag-region>
+    <span class="tv-version" data-tauri-drag-region>TodoVice 67 · v${esc(s.boot?.appVersion ?? '')}</span>
+    <button class="tv-ventana" id="tv-min" aria-label="Minimizar">—</button>
+    <button class="tv-ventana tv-cerrar" id="tv-cerrar" aria-label="Cerrar">✕</button>
+  </header>
+  <section class="tv-panel">
+    <button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button>
+    ${enMarcha ? '<button class="tv-parar" id="tv-parar">Detener</button>' : ''}
+    <label class="tv-fila tv-preset"><span>Preset gráfico</span>
+      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string]), ['personalizado', 'Personalizado']])}</select></label>
+    <button class="tv-desplegar" id="tv-opciones" aria-expanded="false">Opciones <span>▾</span></button>
+    <div class="tv-shaders" id="tv-shaders" hidden>
+      <div class="tv-reloj"><div class="tv-arena-arriba"></div><div class="tv-arena-abajo"></div><div class="tv-hilo"></div></div>
+      <div class="tv-shaders-txt"><b id="tv-sh-titulo">Preparando shaders</b><span id="tv-sh-detalle"></span>
+        <div class="tv-pista"><div class="tv-relleno" id="tv-sh-relleno"></div></div></div>
+    </div>
+    <div class="tv-aviso" id="tv-aviso" hidden></div>
+  </section>
+  <aside class="tv-cajon" id="tv-cajon" hidden>
+    <div class="tv-cajon-cab"><b>Opciones</b><button id="tv-cajon-cerrar" aria-label="Cerrar">✕</button></div>
+    <div class="tv-cajon-cuerpo">
+      <details class="tv-grupo" open><summary>Juego y componentes</summary>
+        <div class="tv-fila tv-ruta"><span>Carpeta del juego</span><code>${esc(s.config.paths.gameDir || 'Sin elegir')}</code>
+          <button id="tv-carpeta">${listo ? 'Cambiar' : 'Elegir'}</button></div>
+        <div class="tv-fila"><span>Componentes (DLSS, FSR, XeSS…)</span>
+          <button id="tv-componentes">${s.componentesFaltan ? `Instalar (${s.componentesFaltan})` : 'Comprobar'}</button></div>
+        <div class="tv-fila"><span>Shaders</span><button id="tv-preparar">Preparar ahora</button></div>
+      </details>
+      ${grupos.map(g => `<details class="tv-grupo"><summary>${esc(g.titulo)}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
+      ${tecladoHtml()}
+      <details class="tv-grupo"><summary>Partidas</summary>
+        <div class="tv-fila"><span>Carpeta de las partidas</span><button id="tv-partidas">Abrir carpeta</button></div>
+        <div class="tv-fila"><span>Copia de seguridad</span><button id="tv-copia">Hacer copia ahora</button></div>
+      </details>
+      <button class="tv-avanzado" id="tv-avanzado">Todas las opciones (avanzado)</button>
+    </div>
+  </aside>`
+  conectar()
+  pintarShaders()
+  aviso(s.aviso)
+}
+
+function pintarShaders(): void {
+  const caja = $('tv-shaders')
+  if (!caja) return
+  const activo = s.proceso?.active && s.proceso.kind === 'shaders'
+  caja.hidden = !activo
+  if (!activo) return
+  const { done, total } = s.shaders
+  const pct = done != null && total ? Math.min(100, Math.floor(done * 100 / total)) : 0
+  $('tv-sh-relleno')!.style.width = pct + '%'
+  $('tv-sh-detalle')!.textContent = total ? `${pct}% · ${done!.toLocaleString('es')} / ${total.toLocaleString('es')}` : (s.proceso?.message || 'Empezando…')
+}
+
+async function guardarConfig(): Promise<void> {
+  await invoke('save_config', { config: s.config })
+}
+
+async function guardarAjustes(cambios: Values): Promise<void> {
+  s.valores = await invoke<Values>('save_settings', { dataDir: s.config.paths.dataDir, changes: cambios })
+}
+
+const tituloDialogo = 'Carpeta de GTA VI (la que tiene _game o game_scarlett_master.exe)'
+async function elegirCarpeta(): Promise<boolean> {
+  const elegida = await abrirDialogo({ directory: true, title: tituloDialogo })
+  if (typeof elegida !== 'string') return false
+  try {
+    const [carpeta] = await invoke<[string, string]>('resolve_game_path', { path: elegida })
+    s.config.paths.gameDir = carpeta
+    await guardarConfig()
+    aviso('Juego encontrado: ' + carpeta)
+    await cargarTeclas()
+    pintar()
+    return true
+  } catch (e) {
+    aviso(String(e).includes('game_scarlett_master') ? 'Ahí no está el juego. Elige la carpeta de GTA VI (o su subcarpeta _game).' : String(e), true)
+    return false
+  }
+}
+
+async function comprobarComponentes(instalar: boolean): Promise<void> {
+  if (!s.config.paths.larpExe) return
+  try {
+    aviso(instalar ? 'Descargando componentes…' : '')
+    const lista = await invoke<{ status: string }[]>(instalar ? 'install_runtimes' : 'runtime_status',
+      instalar ? { larpExe: s.config.paths.larpExe, id: null } : { larpExe: s.config.paths.larpExe })
+    s.componentesFaltan = lista.filter(p => String(p.status).toLowerCase() === 'missing').length
+    if (instalar) aviso('Componentes instalados.')
+    const b = $('tv-componentes')
+    if (b) b.textContent = s.componentesFaltan ? `Instalar (${s.componentesFaltan})` : 'Comprobar'
+  } catch (e) { aviso(String(e), true) }
+}
+
+async function arrancar(tipo: 'play' | 'shaders'): Promise<void> {
+  if (!s.config.paths.gameDir && !(await elegirCarpeta())) return
+  if (tipo === 'play' && !preparado()) { s.jugarTrasShaders = true; tipo = 'shaders' }
+  if (tipo === 'shaders') s.shaders = new ShaderStats()
+  aviso('')
+  try {
+    await invoke('start_process', { config: s.config, kind: tipo, changes: {} })
+  } catch (e) { s.jugarTrasShaders = false; aviso(String(e), true) }
+}
+
+function aplicarPreset(id: string): void {
+  const p = presets.find(x => x.id === id)
+  if (!p) return
+  s.config.launch.console = p.consola
+  const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad }
+  for (const k of calidades) cambios[k] = p.nivel
+  void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso('Preset ' + p.nombre + ' aplicado.'); pintar() })
+    .catch(e => aviso(String(e), true))
+}
+
+function conectar(): void {
+  $('tv-min')!.onclick = () => void getCurrentWindow().minimize()
+  $('tv-cerrar')!.onclick = () => void getCurrentWindow().close()
+  $('tv-jugar')!.onclick = () => void arrancar('play')
+  const parar = $('tv-parar'); if (parar) parar.onclick = () => { s.jugarTrasShaders = false; void invoke('stop_process') }
+  $<HTMLSelectElement>('tv-preset')!.onchange = e => aplicarPreset((e.target as HTMLSelectElement).value)
+  const cajon = $('tv-cajon')!, boton = $('tv-opciones')!
+  boton.onclick = () => { cajon.hidden = !cajon.hidden; boton.setAttribute('aria-expanded', String(!cajon.hidden)) }
+  $('tv-cajon-cerrar')!.onclick = () => { cajon.hidden = true; boton.setAttribute('aria-expanded', 'false') }
+  $('tv-carpeta')!.onclick = () => void elegirCarpeta().then(ok => { if (ok) $('tv-cajon')!.hidden = false })
+  $('tv-componentes')!.onclick = () => void comprobarComponentes(true)
+  $('tv-preparar')!.onclick = () => { s.jugarTrasShaders = false; void arrancar('shaders') }
+  const abrirAvanzado = () => { try { localStorage.setItem('tv67.avanzado', '1') } catch { /* sesión */ } location.reload() }
+  const ta = $('tv-teclas-avanzado'); if (ta) ta.onclick = abrirAvanzado
+  $('tv-partidas')!.onclick = () => void invoke('open_saves_folder', { dataDir: s.config.paths.dataDir, backupId: null }).catch(e => aviso(String(e), true))
+  $('tv-copia')!.onclick = () => void invoke('backup_saves', { dataDir: s.config.paths.dataDir }).then(() => aviso('Copia de seguridad hecha.')).catch(e => aviso(String(e), true))
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-tecla]')) {
+    sel.onchange = () => {
+      if (!s.teclas?.bindings) return
+      const k = sel.dataset.tecla as keyof Bindings
+      ;(s.teclas.bindings as unknown as Record<string, unknown>)[k] = sel.value === 'true' ? true : sel.value === 'false' ? false : sel.value
+      void guardarTeclas().catch(e => aviso(String(e), true))
+    }
+  }
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[data-tecla-num]')) {
+    r.onchange = () => {
+      if (!s.teclas?.bindings) return
+      ;(s.teclas.bindings as unknown as Record<string, unknown>)[r.dataset.teclaNum!] = Number(r.value)
+      void guardarTeclas().catch(e => aviso(String(e), true))
+    }
+  }
+  $('tv-avanzado')!.onclick = () => { try { localStorage.setItem('tv67.avanzado', '1') } catch { /* sesión */ } location.reload() }
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-ajuste]')) {
+    sel.onchange = () => void guardarAjustes({ [sel.dataset.ajuste!]: sel.value })
+      .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
+      .catch(e => aviso(String(e), true))
+  }
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-lanz]')) {
+    sel.onchange = () => {
+      const k = sel.dataset.lanz!
+      const antes = (s.config.launch as unknown as Record<string, unknown>)[k]
+      const v: unknown = typeof antes === 'boolean' ? sel.value === 'true' : typeof antes === 'number' ? Number(sel.value) : sel.value
+      ;(s.config.launch as unknown as Record<string, unknown>)[k] = v
+      void guardarConfig().then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
+        .catch(e => aviso(String(e), true))
+    }
+  }
+  // Parallax suave del fondo con el ratón.
+  const img = document.querySelector<HTMLElement>('.tv-fondo')!
+  window.onmousemove = e => {
+    const x = (e.clientX / innerWidth - 0.5) * -10, y = (e.clientY / innerHeight - 0.5) * -6
+    img.style.setProperty('--px', x + 'px'); img.style.setProperty('--py', y + 'px')
+  }
+}
+
+async function iniciar(): Promise<void> {
+  await listen<ProcessStatus>('process-status', ({ payload }) => {
+    const antes = s.proceso
+    s.proceso = payload
+    if (!payload.active && antes?.active) {
+      if (payload.kind === 'shaders' && !payload.failed && !payload.cancelled) {
+        marcarPreparado()
+        if (s.jugarTrasShaders) { s.jugarTrasShaders = false; s.proceso = undefined; pintar(); void arrancar('play'); return }
+      }
+      if (payload.failed) aviso(payload.message || 'El juego se cerró con un error. Mira el registro en Todas las opciones.', true)
+    }
+    pintar()
+  })
+  await listen<{ text: string }[]>('process-log', ({ payload }) => {
+    let cambio = false
+    for (const l of payload) cambio = s.shaders.ingest(l.text) || cambio
+    if (cambio) pintarShaders()
+  })
+  s.boot = await invoke<Bootstrap>('bootstrap')
+  s.config = s.boot.config
+  s.defs = new Map(s.boot.definitions.map(d => [d.key, d]))
+  if (s.boot.startupStatus) s.proceso = s.boot.startupStatus
+  try { s.valores = await invoke<Values>('load_settings', { dataDir: s.config.paths.dataDir }) } catch { s.valores = {} }
+  pintar()
+  if (!s.config.paths.gameDir) {
+    aviso('Buscando GTA VI en tus discos…')
+    if (await buscarJuego()) aviso('GTA VI encontrado en ' + s.config.paths.gameDir)
+    else aviso('No encuentro GTA VI. Pulsa JUGAR y elige su carpeta.')
+  }
+  await cargarTeclas()
+  pintar()
+  void comprobarComponentes(false)
+  invoke<Hardware>('hardware_info').then(h => { s.hardware = h }).catch(() => {})
+}
+
+void iniciar().catch(e => {
+  document.getElementById('app')!.innerHTML = `<pre style="color:#fff;padding:20px">${esc(String(e))}</pre>`
+})
