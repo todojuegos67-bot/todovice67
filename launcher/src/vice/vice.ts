@@ -482,8 +482,14 @@ async function iniciar(): Promise<void> {
   if (s.boot.startupStatus) s.proceso = s.boot.startupStatus
   try { s.valores = await invoke<Values>('load_settings', { dataDir: s.config.paths.dataDir }) } catch { s.valores = {} }
   // Valores por defecto de TodoVice 67 (una sola vez; luego manda lo que elija el jugador):
-  // sin aviso de "compilando shaders" en el juego, 60 FPS (el juego trae 30) y reescalado en Calidad (VODKA usaba Rendimiento: se veía borroso).
-  if (!s.config.launch.hidePipelineBanner) { s.config.launch.hidePipelineBanner = true; await guardarConfig().catch(() => {}) }
+  // 60 FPS (el juego trae 30) y reescalado en Calidad (VODKA usaba Rendimiento: se veía borroso).
+  // El aviso de compilar va abajo con barra verde y debe verse: se deshace el ocultado de la versión anterior (una vez).
+  let banner = true
+  try { banner = localStorage.getItem('tv67.banner') !== '1' } catch { /* sesión */ }
+  if (banner) {
+    if (s.config.launch.hidePipelineBanner) { s.config.launch.hidePipelineBanner = false; await guardarConfig().catch(() => {}) }
+    try { localStorage.setItem('tv67.banner', '1') } catch { /* sesión */ }
+  }
   let primeraVez = true
   try { primeraVez = localStorage.getItem('tv67.defectos') !== '1' } catch { /* sesión */ }
   if (primeraVez) {

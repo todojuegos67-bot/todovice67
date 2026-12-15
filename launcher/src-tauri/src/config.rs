@@ -137,7 +137,7 @@ impl Default for LaunchOptions {
             lazy_pipelines: false,
             prepare_mode: "full".into(),
             perf_overlay: false,
-            hide_pipeline_banner: true, // TodoVice 67: nunca mostrar "compilando shaders" en el juego
+            hide_pipeline_banner: false, // TodoVice 67: aviso discreto abajo con barra verde
             auto_minimize: true,
             game_language: "auto".into(),
             ultrawide: false,

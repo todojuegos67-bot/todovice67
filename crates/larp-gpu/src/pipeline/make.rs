@@ -2263,27 +2263,27 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
+                    Span { column: 0, text: "Compilando shaders".into(), tone: Tone::Text },
                     Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                 ],
             },
             Row {
-                band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 4 },
+                band: Band::Meter { parts: vec![(filled, [0x4a, 0xde, 0x80])], mark: None, thick: 4 }, // barra verde
                 spans: Vec::new(),
             },
         ],
     };
     if let Some(Pressure { resource, slots }) = pressure {
         let resource = match resource {
-            super::MemoryLimit::Commit => "Windows commit",
-            super::MemoryLimit::Ram => "available RAM",
+            super::MemoryLimit::Commit => "memoria virtual",
+            super::MemoryLimit::Ram => "RAM libre",
         };
-        let workers = if slots == 1 { "worker" } else { "workers" };
+        let workers = if slots == 1 { "hilo" } else { "hilos" };
         panel.rows.push(Row {
             band: Band::Plain,
             spans: vec![Span {
                 column: 0,
-                text: format!("Low {resource} - up to {slots} {workers}"),
+                text: format!("Poca {resource}: hasta {slots} {workers}"),
                 tone: Tone::Value,
             }],
         });
@@ -4293,10 +4293,10 @@ mod tests {
         let p = Arc::new(Pending::new(Vec::new(), None));
         assert_eq!(queue.push(&p, QUEUED), Some(true));
         for (commit, phys, message) in [
-            (1917, 6527, "Low Windows commit - up to 2 workers"),
-            (6527, 1917, "Low available RAM - up to 2 workers"),
-            (6527, 900, "Low available RAM - up to 1 worker"),
-            (6527, 2500, "Low available RAM - up to 2 workers"),
+            (1917, 6527, "Poca memoria virtual: hasta 2 hilos"),
+            (6527, 1917, "Poca RAM libre: hasta 2 hilos"),
+            (6527, 900, "Poca RAM libre: hasta 1 hilo"),
+            (6527, 2500, "Poca RAM libre: hasta 2 hilos"),
         ] {
             assert!(queue.pause_for_memory(2, || Some((commit << 20, phys << 20))));
             let panel = progress_panel(17, 42, queue.pressure(8));
