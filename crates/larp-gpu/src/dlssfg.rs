@@ -913,7 +913,7 @@ struct Hudless {
 
 /// Copies in flight at most: written by one frame's list, read by its
 /// present's list, held by the lists until they have run.
-const HUDLESS_SLOTS: usize = 6;
+const HUDLESS_SLOTS: usize = 10;
 static HUDLESS_COPIES: Mutex<Vec<Arc<HudlessCopy>>> = Mutex::new(Vec::new());
 /// Copies by the host list they were recorded on ([`HostList::id`]) until
 /// its submission; a few at most (a recording never submitted is dropped
@@ -1085,7 +1085,9 @@ pub(crate) fn hudless_submitting(lists: &[This]) {
 /// `format` (said once where it does not).
 fn take_hudless(size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<HudlessCopy>> {
     let copy = held(&HUDLESS_SUBMITTED).take()?;
-    if copy.size == size && copy.format == format {
+    if copy.size == size && (copy.format == format || hudless_convertible(copy.format, format)) {
+        // Another format: converted to the presented one on our list
+        // ([`fit_hudless`]) before it is given.
         return Some(copy.copy);
     }
     if copy.rank == 2 && !HUDLESS_LATE_UNFIT.swap(true, Relaxed) {
@@ -1102,6 +1104,63 @@ fn take_hudless(size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<HudlessCopy>>
         );
     }
     None
+}
+
+/// TodoVice 67: the composite is drawn into a 10:10:10:2 target (24) and
+/// the title presents an 8:8:8:8 picture (28, 87): in SDR both hold the
+/// same gamma-encoded values (the step between them changes only the
+/// format), so a plain sampled draw converts one into the other.
+fn hudless_convertible(from: DXGI_FORMAT, to: DXGI_FORMAT) -> bool {
+    from.0 == 24 && matches!(to.0, 28 | 87) && !crate::hdr::hdr_active()
+}
+
+/// `copy` as the HUD-less input of a picture of `size` and `format`: itself
+/// where it has that format, else drawn into a copy of ours of that format
+/// on `list` (an open list of ours; both left in `INPUT_REST`). `None`: no
+/// copy free or the pass refused; the presented picture is given then.
+fn fit_hudless(
+    host: &Host,
+    list: &ID3D12GraphicsCommandList,
+    copy: &Arc<HudlessCopy>,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+) -> Option<Arc<HudlessCopy>> {
+    let from = copy.made_for.Format;
+    if from == format {
+        return Some(copy.clone());
+    }
+    if !hudless_convertible(from, format) {
+        return None;
+    }
+    let made_for = D3D12_RESOURCE_DESC {
+        Format: format,
+        Flags: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        ..copy.made_for
+    };
+    let fitted = hudless_copy(&made_for)?;
+    let _zone = larp_tracy::zone!("frame generation: convert the picture before the HUD");
+    // SAFETY: an open list of ours; both textures ours, in `INPUT_REST`,
+    // brought to a draw's states and back.
+    let drawn = unsafe {
+        list.ResourceBarrier(&[
+            transition(&copy.texture, INPUT_REST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+            transition(&fitted.texture, INPUT_REST, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        ]);
+        let drawn = crate::planes::record(host, list, &fitted.texture, size, format, &copy.texture, from, false);
+        list.ResourceBarrier(&[
+            transition(&copy.texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, INPUT_REST),
+            transition(&fitted.texture, D3D12_RESOURCE_STATE_RENDER_TARGET, INPUT_REST),
+        ]);
+        drawn
+    };
+    if !drawn {
+        return None;
+    }
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        tracing::info!("frame generation: hudless converted {}->{} (said once)", from.0, format.0);
+    }
+    Some(fitted)
 }
 
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
@@ -1992,7 +2051,9 @@ pub(crate) fn present(
             old.context.unlink_swap_chain();
         }
     }
+    let mut fitted: Option<Arc<HudlessCopy>> = None;
     let ran = p.run(host, |list| {
+        fitted = composite.as_ref().and_then(|c| fit_hudless(host, list, c, size, format));
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -2037,7 +2098,7 @@ pub(crate) fn present(
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
                     picture: &pictures.kept,
-                    hudless: composite.as_ref().map(|c| &c.texture),
+                    hudless: fitted.as_ref().map(|c| &c.texture),
                     outputs: &pictures.generated,
                     size,
                     format,
@@ -2071,7 +2132,7 @@ pub(crate) fn present(
         }
     });
     // What the list names, until it has run.
-    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), composite.clone())));
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), composite.clone(), fitted.clone())));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {
@@ -2415,7 +2476,11 @@ fn streamline_frame(
     let mut field = p.warp_field.take();
     let mut field_recorded = false;
     let mut field_failed = false;
+    let mut fitted: Option<Arc<HudlessCopy>> = None;
     let ran = p.run(host, |list| {
+        if !stretch {
+            fitted = composite.as_ref().and_then(|c| fit_hudless(host, list, c, window, format));
+        }
         // SAFETY: an open list of ours; the title's picture read where its
         // layout holds a copy's read or bracketed to where one does; our
         // picture and input copies in their states of rest, left in them.
@@ -2496,7 +2561,7 @@ fn streamline_frame(
                 state: INPUT_REST.0 as u32,
                 extent: extent(inputs.vectors_size[0], inputs.vectors_size[1]),
             },
-            hudless.as_ref().map(|kept| match composite.as_ref().filter(|_| !stretch && warped_for_present.is_none()) {
+            hudless.as_ref().map(|kept| match fitted.as_ref().filter(|_| !stretch && warped_for_present.is_none()) {
                 // The picture before the HUD (TodoVice 67), where there is
                 // one of the window's size and nothing warped what is shown.
                 Some(c) => crate::streamline::Tag {
@@ -2518,7 +2583,7 @@ fn streamline_frame(
         );
     });
     let has_hudless = hudless.is_some();
-    p.retire(Box::new((hudless, inputs.copies.clone(), composite)));
+    p.retire(Box::new((hudless, inputs.copies.clone(), composite, fitted)));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {
