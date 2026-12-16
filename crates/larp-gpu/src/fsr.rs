@@ -105,7 +105,7 @@ static PREPARED: OnceLock<Result<String, String>> = OnceLock::new();
 /// offers an upscaler on the host device. Ok: the line to print; Err: why
 /// FSR is not used.
 pub fn prepare() -> Result<String, String> {
-    PREPARED
+    let answer = PREPARED
         .get_or_init(|| {
             let line = ffx::prepare()?;
             if ffx::versions(ffx::CREATE_UPSCALE).is_empty() {
@@ -113,7 +113,103 @@ pub fn prepare() -> Result<String, String> {
             }
             Ok(line)
         })
-        .clone()
+        .clone();
+    if answer.is_ok() {
+        warm_at_boot();
+    }
+    answer
+}
+
+/// The title's create flags (log 16/12: 0x29 = HDR | depth inverted |
+/// auto exposure).
+const TITLE_FLAGS: u32 = 0x29;
+/// Largest output warmed at boot: the display the console reports (4K).
+const BOOT_UPSCALE: [u32; 2] = [3840, 2160];
+
+/// The boot warm-up under way (true) and its end.
+static BOOT_WARM: (Mutex<bool>, std::sync::Condvar) =
+    (Mutex::new(false), std::sync::Condvar::new());
+
+/// FSR 4 at boot, whatever upscaler the player picked: a player who
+/// switches to FSR mid-game made the title create its context then, and the
+/// NVIDIA driver compiled the INT8 pipelines for over 21 s in play (16/12).
+/// Made now on a thread of ours, as soon as the runtime answers 4.x. Each
+/// build is a new exe, so the driver's cache may not carry over: always.
+/// `LARP_FSR4_BOOT_WARM=0` turns it off.
+fn warm_at_boot() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var("LARP_FSR4_BOOT_WARM").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        let newest = ffx::versions(ffx::CREATE_UPSCALE)
+            .into_iter()
+            .next()
+            .map(|v| v.1);
+        if !newest.as_deref().is_some_and(|v| v.starts_with('4')) {
+            tracing::info!(
+                runs = newest.as_deref().unwrap_or("?"),
+                "FSR 4: boot warm-up not needed"
+            );
+            return;
+        }
+        *BOOT_WARM.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        let spawned = std::thread::Builder::new()
+            .name("larp-fsr4-boot-warm".into())
+            .spawn(|| {
+                struct Done;
+                impl Drop for Done {
+                    fn drop(&mut self) {
+                        *BOOT_WARM.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                        BOOT_WARM.1.notify_all();
+                    }
+                }
+                let _done = Done;
+                let [w, h] = BOOT_UPSCALE;
+                tracing::info!("FSR 4: boot warm-up started");
+                // The context at the largest render size (the title's is the
+                // output's); a dispatch per ratio that matters: native AA,
+                // quality (1/1.5) and performance (1/2), in case the runtime
+                // picks its model by the ratio.
+                warm(
+                    TITLE_FLAGS,
+                    BOOT_UPSCALE,
+                    BOOT_UPSCALE,
+                    None,
+                    &[[w, h], [w * 2 / 3, h * 2 / 3], [w / 2, h / 2]],
+                );
+            });
+        if spawned.is_err() {
+            *BOOT_WARM.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            tracing::warn!("FSR 4: no thread for the boot warm-up");
+        }
+    });
+}
+
+/// Waits for the boot warm-up (the title creating its context meanwhile),
+/// feeding the title's watchdog; at most 3 minutes, so a lost device does
+/// not hold the title for good.
+fn wait_boot_warm() {
+    let mut running = BOOT_WARM.0.lock().unwrap_or_else(|e| e.into_inner());
+    if !*running {
+        return;
+    }
+    let _w = crate::pipeline::FeedingWatchdog::new();
+    let started = std::time::Instant::now();
+    tracing::info!("FSR 4: the title's context waits for the boot warm-up");
+    let limit = std::time::Duration::from_secs(180);
+    while *running && started.elapsed() < limit {
+        running = BOOT_WARM
+            .1
+            .wait_timeout(running, std::time::Duration::from_millis(500))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    tracing::info!(
+        ms = started.elapsed().as_millis() as u64,
+        still = *running,
+        "FSR 4: boot warm-up waited"
+    );
 }
 
 /// FSR can answer: [`prepare`] found the runtime and an upscaler.
@@ -255,6 +351,8 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     if ffx::device_removed() {
         return refused("the host device is removed", ffx::ERROR);
     }
+    // FSR 4's pipelines made at boot first: one compile, not two.
+    wait_boot_warm();
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
@@ -302,7 +400,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     if running.as_deref().is_some_and(|r| r.starts_with('4')) {
         let (flags, render, upscale) = (title.flags, title.max_render, title.max_upscale);
         let chain_version = version;
-        let _ = std::thread::Builder::new().name("larp-fsr4-warm".into()).spawn(move || warm(flags, render, upscale, chain_version));
+        let _ = std::thread::Builder::new().name("larp-fsr4-warm".into()).spawn(move || warm(flags, render, upscale, chain_version, &[render]));
     }
     let upscaler = Upscaler { handle: context, gap: false };
     (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(upscaler) })) }, ffx::OK)
@@ -311,7 +409,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
 /// One dispatch of a context of our own at the title's largest sizes, on
 /// textures and a queue of our own, so the runtime makes its pipelines here
 /// and not in the title's frame. Each size and quality is warmed once a run.
-fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>) {
+fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>, renders: &[[u32; 2]]) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
@@ -319,12 +417,20 @@ fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>) {
     static DONE: Mutex<Vec<([u32; 2], [u32; 2])>> = Mutex::new(Vec::new());
     {
         let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
-        if done.contains(&(render, upscale)) {
+        if done.iter().any(|&(r, u)| r[0] >= render[0] && r[1] >= render[1] && u == upscale) {
+            tracing::info!("FSR 4: warm-up already done for these sizes");
             return;
         }
         done.push((render, upscale));
     }
     let started = std::time::Instant::now();
+    tracing::info!(
+        flags = format_args!("{flags:#x}"),
+        render = format_args!("{}x{}", render[0], render[1]),
+        upscale = format_args!("{}x{}", upscale[0], upscale[1]),
+        dispatches = renders.len(),
+        "FSR 4: warm-up start"
+    );
     let (Some(api), Some(host), Some(mut backend)) = (ffx::api(), crate::host::host(), ffx::backend()) else { return };
     let device = &host.device;
     let texture = |w: u32, h: u32, format: DXGI_FORMAT, uav: bool| -> Option<ID3D12Resource> {
@@ -384,33 +490,40 @@ fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>) {
             let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
             let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None)?;
             let none = ffx::Resource::NONE;
-            let d = DispatchUpscale {
-                header: Header::new(ffx::DISPATCH_UPSCALE),
-                command_list: list.as_raw(),
-                resources: [
-                    ffx::resource(&color, ffx::STATE_COMPUTE_READ),
-                    ffx::resource(&depth, ffx::STATE_COMPUTE_READ),
-                    ffx::resource(&vectors, ffx::STATE_COMPUTE_READ),
-                    none,
-                    none,
-                    none,
-                    ffx::resource(&output, ffx::STATE_UNORDERED_ACCESS),
-                ],
-                jitter: [0.0, 0.0],
-                vectors_scale: [render[0] as f32, render[1] as f32],
-                render,
-                upscale,
-                sharpen: 0,
-                sharpness: 0.0,
-                frame_ms: 16.6,
-                pre_exposure: 1.0,
-                reset: 1,
-                planes: [0.1, 10000.0],
-                fov: 1.0,
-                meters: 1.0,
-                flags: 0,
-            };
-            let result = (api.dispatch)(&mut context, &d.header);
+            let mut result = ffx::OK;
+            for &size in renders {
+                let size = [size[0].clamp(1, render[0]), size[1].clamp(1, render[1])];
+                let d = DispatchUpscale {
+                    header: Header::new(ffx::DISPATCH_UPSCALE),
+                    command_list: list.as_raw(),
+                    resources: [
+                        ffx::resource(&color, ffx::STATE_COMPUTE_READ),
+                        ffx::resource(&depth, ffx::STATE_COMPUTE_READ),
+                        ffx::resource(&vectors, ffx::STATE_COMPUTE_READ),
+                        none,
+                        none,
+                        none,
+                        ffx::resource(&output, ffx::STATE_UNORDERED_ACCESS),
+                    ],
+                    jitter: [0.0, 0.0],
+                    vectors_scale: [size[0] as f32, size[1] as f32],
+                    render: size,
+                    upscale,
+                    sharpen: 0,
+                    sharpness: 0.0,
+                    frame_ms: 16.6,
+                    pre_exposure: 1.0,
+                    reset: 1,
+                    planes: [0.1, 10000.0],
+                    fov: 1.0,
+                    meters: 1.0,
+                    flags: 0,
+                };
+                result = (api.dispatch)(&mut context, &d.header);
+                if result != ffx::OK {
+                    break;
+                }
+            }
             list.Close()?;
             if result == ffx::OK {
                 queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -433,8 +546,9 @@ fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>) {
     tracing::info!(
         render = format_args!("{}x{}", render[0], render[1]),
         upscale = format_args!("{}x{}", upscale[0], upscale[1]),
+        dispatches = renders.len(),
         ms = started.elapsed().as_millis() as u64,
-        "FSR 4: shaders ready before play"
+        "FSR 4: warm-up end, shaders ready before play"
     );
 }
 
