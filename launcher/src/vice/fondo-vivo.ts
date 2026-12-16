@@ -12,7 +12,7 @@ void main(){
   // Palmera de la derecha (la única que se mueve): se dobla con el viento alrededor de la base del
   // tronco, más cuanto más alto, con rachas lentas; las hojas tiemblan un poco más en las puntas.
   if (m.g > 0.004) {
-    vec2 base = vec2(0.985, 0.64), copa = vec2(0.935, 0.24);
+    vec2 base = vec2(0.986, 0.651), copa = vec2(0.937, 0.244);
     vec2 d = (uv - base) * vec2(1.7778, 1.);            // espacio con el aspecto de la imagen
     float altura = clamp((base.y - uv.y) / 0.62, 0., 1.);
     float doblez = pow(altura, 1.7);
@@ -42,7 +42,7 @@ void main(){
   float s = n(uv*vec2(260.,1500.) + vec2(t*0.9, 0.)) * n(uv*vec2(90.,500.) - vec2(t*0.35, 0.));
   c += pow(max(s-0.42, 0.)*2.6, 3.) * vec3(1.,.9,.78) * 2.2 * agua;
   // Sol: resplandor que late y rayos de luz que giran despacio.
-  vec2 sol = vec2(0.272, 0.135); vec2 d = (uv - sol) * vec2(1.78, 1.);
+  vec2 sol = vec2(0.271, 0.143); vec2 d = (uv - sol) * vec2(1.78, 1.);
   float r = length(d), a = atan(d.y, d.x);
   c += vec3(1.,.72,.48) * exp(-r*r*140.) * (0.05 + 0.03*sin(t*1.4)) * m.a;
   float rayos = pow(abs(sin(a*9. + t*0.12)), 14.) + 0.6*pow(abs(sin(a*5. - t*0.08 + 1.)), 18.);
