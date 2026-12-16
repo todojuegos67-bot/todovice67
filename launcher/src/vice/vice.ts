@@ -235,7 +235,7 @@ function filaHtml(f: Fila): string {
       <span class="tv-desl"><input type="range" data-ajuste-rango="${f.key}" min="0" max="${ops.length - 1}" step="1" value="${i}" data-ops="${esc(ops.join('|'))}">
       <b class="tv-desl-v">${txt(ops[i])}</b></span></label>`
   }
-  const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles ? c : texto(c)] as [string, string])]
+  const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles && c !== 'fsr' ? c : texto(c)] as [string, string])]
   return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
     <select data-ajuste="${f.key}">${opcionesSelect(valor(f.key), ops)}</select></label>`
 }
@@ -755,6 +755,11 @@ async function iniciar(): Promise<void> {
   if (!modoF1) await listen('metricas-pide', () => void emit('metricas-estado', estadoMetricas()))
   s.boot = await invoke<Bootstrap>('bootstrap')
   s.config = s.boot.config
+  // FSR 4 (nuestra compilación) o FSR 3.1 (el oficial de AMD): lo que hay de verdad junto al núcleo.
+  try {
+    const fsr4 = await invoke<boolean>('fsr4_listo', { larpExe: s.config.paths.larpExe })
+    textos.fsr = fsr4 ? 'AMD FSR 4' : 'AMD FSR 3.1'
+  } catch { /* sin datos: se queda "AMD FSR" */ }
   s.defs = new Map(s.boot.definitions.map(d => [d.key, d]))
   if (s.boot.startupStatus) s.proceso = s.boot.startupStatus
   try { s.valores = await invoke<Values>('load_settings', { dataDir: s.config.paths.dataDir }) } catch { s.valores = {} }

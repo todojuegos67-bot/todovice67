@@ -317,3 +317,10 @@ pub fn vigilar_teclas(app: &tauri::AppHandle) {
     #[cfg(not(windows))]
     let _ = app;
 }
+
+/// TodoVice 67: nuestra compilación de FSR 4 (y frame gen x4) está junto al núcleo
+/// (`fsr4\\TODOVICE-FSR4.txt`); el lanzador pone "FSR 4" o "FSR 3.1" según esto.
+#[tauri::command]
+pub fn fsr4_listo(larp_exe: std::path::PathBuf) -> bool {
+    larp_exe.parent().is_some_and(|dir| dir.join("fsr4").join("TODOVICE-FSR4.txt").is_file())
+}
