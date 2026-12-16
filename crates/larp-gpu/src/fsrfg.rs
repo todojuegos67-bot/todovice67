@@ -114,6 +114,29 @@ struct Prepare {
     forward: [f32; 3],
 }
 
+/// `ffxDispatchDescFrameGenerationPrepareCameraInfo`, chained to the first
+/// preparation description (FSR 3.1.4 and on).
+#[repr(C)]
+struct CameraInfo {
+    header: Header,
+    position: [f32; 3],
+    up: [f32; 3],
+    right: [f32; 3],
+    forward: [f32; 3],
+}
+
+/// Our own frame generation build (TodoVice 67, SDK 2.0, 3.1.5) knows only the
+/// first preparation description: the second (`_V2`, 3.1.6) came back as an
+/// unknown type, FidelityFX 6, and frame generation turned itself off (16/12).
+fn our_build() -> bool {
+    static OURS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OURS.get_or_init(|| {
+        std::env::var("LARP_FSR_PATH").ok().is_some_and(|d| {
+            std::path::Path::new(d.trim_end_matches(['\\', '/'])).join("TODOVICE-MFG.txt").exists()
+        })
+    })
+}
+
 /// `ffxDispatchDescFrameGeneration`.
 #[repr(C)]
 struct Generate {
@@ -404,7 +427,14 @@ impl Context {
         if result != OK {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
-        let prepare = Prepare {
+        let mut camera = CameraInfo {
+            header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO),
+            position: f.position,
+            up: f.up,
+            right: f.right,
+            forward: f.forward,
+        };
+        let mut prepare = Prepare {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2),
             frame,
             flags: NO_SWAP_CHAIN,
@@ -426,7 +456,14 @@ impl Context {
             right: f.right,
             forward: f.forward,
         };
-        // SAFETY: as above; an open list of ours and live textures.
+        if our_build() {
+            // The first description, its leading fields the same as the
+            // second's; the camera goes in the chained one.
+            prepare.header = Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE);
+            prepare.header.next = std::ptr::addr_of_mut!(camera.header);
+        }
+        // SAFETY: as above; an open list of ours and live textures; `camera`
+        // lives until the call returns.
         let result = unsafe { (api.dispatch)(&mut handle, &prepare.header) };
         if result != OK {
             return Err(format!("the preparation returned FidelityFX {result}"));
