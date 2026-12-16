@@ -16,17 +16,43 @@ import type { UpdateInfo, UpdateProgress, Bindings, BindingsPayload, Bootstrap, 
 type Fila =
   | { tipo: 'ajuste'; key: string; nombre: string }
   | { tipo: 'lanzamiento'; key: string; nombre: string; opciones: [string, string][] }
+  | { tipo: 'grupo'; key: string; nombre: string }
 
 const A = (key: string, nombre: string): Fila => ({ tipo: 'ajuste', key, nombre })
+const G = (key: string, nombre: string): Fila => ({ tipo: 'grupo', key, nombre })
 const L = (key: string, nombre: string, opciones: [string, string][]): Fila => ({ tipo: 'lanzamiento', key, nombre, opciones })
 const SN: [string, string][] = [['true', 'Sí'], ['false', 'No']]
 const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
+
+// ---- Grupos gráficos: un desplegable (Bajo/Medio/Alto/Ultra) que pone a la par todos los ajustes de lo que más consume.
+type Nivel = 'low' | 'medium' | 'high' | 'ultra'
+const niveles: Nivel[] = ['low', 'medium', 'high', 'ultra']
+type GrupoGrafico = { key: string; nombre: string; calidades: string[]; numeros?: Record<string, Record<Nivel, string>> }
+const gruposGraf: GrupoGrafico[] = [
+  { key: 'g_texturas', nombre: 'Texturas', calidades: ['texture_quality', 'texture_streaming_quality', 'ped_max_texture_quality', 'ped_prop_max_texture_quality', 'vehicle_max_texture_quality', 'weapon_max_texture_quality'],
+    numeros: { texture_detail: { ultra: 'full', high: 'full', medium: 'full', low: '1 level down' } } },
+  { key: 'g_sombras', nombre: 'Sombras', calidades: ['directional_shadow_quality', 'local_shadow_quality', 'shadow_soft_shadows', 'shadow_grass_shadows', 'shadow_alpha_shadow_quality'] },
+  { key: 'g_luz', nombre: 'Iluminación', calidades: ['lighting_quality', 'global_illumination_quality', 'volumetrics_lighting_quality', 'subsurface_scatter_quality'] },
+  { key: 'g_reflejos', nombre: 'Reflejos', calidades: ['reflection_quality', 'mirror_quality'],
+    numeros: { water_reflection_res_x: { ultra: '2048', high: '1024', medium: '512', low: '256' }, water_reflection_res_y: { ultra: '1024', high: '512', medium: '256', low: '128' },
+      ssro_sample_count: { ultra: '8', high: '4', medium: '2', low: '1' } } },
+  { key: 'g_volumetricos', nombre: 'Niebla y volumétricos', calidades: ['volumetrics_quality', 'particle_quality'] },
+  { key: 'g_agua', nombre: 'Agua', calidades: ['water_quality', 'water_lighting_quality', 'water_simulation_quality', 'water_surface_wave_sim_quality', 'water_tessellation_quality'] },
+  { key: 'g_vegetacion', nombre: 'Vegetación y detalle', calidades: ['tree_quality', 'tessellation', 'pom_quality', 'decal_quality', 'imposter_quality', 'fur_display_quality', 'hair_simulation_quality'],
+    numeros: { grass_lod: { ultra: '1.5', high: '1', medium: '0.75', low: '0.5' } } },
+  { key: 'g_distancia', nombre: 'Distancia y población', calidades: [],
+    numeros: { draw_scale: { ultra: '100%', high: '90%', medium: '80%', low: '70%' }, lod_scale: { ultra: '1.5', high: '1', medium: '0.75', low: '0.5' },
+      crowd_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' }, traffic_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' },
+      vehicle_hd_count: { ultra: '8', high: '6', medium: '3', low: '1' } } },
+  { key: 'g_rt', nombre: 'Ray tracing', calidades: ['bvh_quality', 'rt_directional_shadows', 'rt_local_shadows'] },
+]
+function gruposGraficos(): Fila[] { return gruposGraf.map(g => G(g.key, g.nombre)) }
 
 // Todas las opciones de VODKA, ordenadas por apartados y en español.
 const modoF1 = location.hash === '#f1'
 const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
-  'Salir del juego': 'Quit game', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
+  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
   'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Perfil base': 'Base profile',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
@@ -43,9 +69,7 @@ type Pestana = 'graficos' | 'pantalla' | 'teclado' | 'juego' | 'avanzado'
 const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[] = [
   { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
     L('console', 'Perfil base', [['series-s', 'Series S (ligero)'], ['series-x', 'Series X (calidad)']]),
-    A('texture_quality', 'Texturas'), A('directional_shadow_quality', 'Sombras'), A('lighting_quality', 'Iluminación'),
-    A('reflection_quality', 'Reflejos'), A('draw_scale', 'Distancia de dibujado'), A('crowd_density', 'Gente'), A('traffic_density', 'Tráfico'),
-    A('motion_blur', 'Desenfoque de movimiento'),
+    ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
   ] },
   { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
     A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Sin límite'], ['30', '30'], ['60', '60'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
@@ -124,8 +148,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
 // Menú F1 (dentro del juego): pocas opciones, las que se notan.
 const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[] = [
   { id: 'f1-graf', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
-    A('texture_quality', 'Texturas'), A('directional_shadow_quality', 'Sombras'), A('lighting_quality', 'Iluminación'),
-    A('reflection_quality', 'Reflejos'), A('draw_scale', 'Distancia de dibujado'), A('motion_blur', 'Desenfoque de movimiento'),
+    ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
   ] },
   { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'pantalla', filas: [
     A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez del reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
@@ -137,19 +160,6 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
 const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shadow_quality', 'lighting_quality',
   'reflection_quality', 'volumetrics_quality', 'water_quality', 'particle_quality'] as const
 type Preset = { id: string; nombre: string; consola: string; nivel: string; texturas: string; distancia: string; densidad: string }
-// Ajustes que no se ven: cada preset los pone a la par (Ultra = todo en ultra, Alto = todo en alto...).
-const calidadesOcultas = ['global_illumination_quality', 'mirror_quality', 'subsurface_scatter_quality', 'tessellation',
-  'bvh_quality', 'decal_quality', 'fur_display_quality', 'hair_simulation_quality', 'texture_streaming_quality',
-  'ped_max_texture_quality', 'ped_prop_max_texture_quality', 'pom_quality', 'rt_directional_shadows', 'rt_local_shadows',
-  'shadow_alpha_shadow_quality', 'shadow_grass_shadows', 'shadow_soft_shadows', 'tree_quality', 'imposter_quality',
-  'vehicle_max_texture_quality', 'volumetrics_lighting_quality', 'water_lighting_quality', 'water_simulation_quality',
-  'water_surface_wave_sim_quality', 'water_tessellation_quality', 'weapon_max_texture_quality']
-const numerosOcultos: Record<string, Record<string, string>> = {
-  ultra: { water_reflection_res_x: '2048', water_reflection_res_y: '1024', vehicle_hd_count: '8', ssro_sample_count: '8', grass_lod: '1.5', lod_scale: '1.5' },
-  high: { water_reflection_res_x: '1024', water_reflection_res_y: '512', vehicle_hd_count: '6', ssro_sample_count: '4', grass_lod: '1', lod_scale: '1' },
-  medium: { water_reflection_res_x: '512', water_reflection_res_y: '256', vehicle_hd_count: '3', ssro_sample_count: '2', grass_lod: '0.75', lod_scale: '0.75' },
-  low: { water_reflection_res_x: '256', water_reflection_res_y: '128', vehicle_hd_count: '1', ssro_sample_count: '1', grass_lod: '0.5', lod_scale: '0.5' },
-}
 const presets: Preset[] = [
   { id: 'ultra', nombre: 'Ultra', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '100%', densidad: '100%' },
   { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '90%', densidad: '85%' },
@@ -208,6 +218,12 @@ function filaHtml(f: Fila): string {
   if (f.tipo === 'lanzamiento') {
     return `<label class="tv-fila"><span>${esc(f.nombre)}</span>
       <select data-lanz="${f.key}">${opcionesSelect(lanzamiento(f.key), f.opciones)}</select></label>`
+  }
+  if (f.tipo === 'grupo') {
+    const ops: [string, string][] = niveles.slice().reverse().map(n => [n, ingles ? n[0].toUpperCase() + n.slice(1) : texto(n)])
+    const v = nivelDeGrupo(gruposGraf.find(g => g.key === f.key)!)
+    const lista: [string, string][] = v === 'default' ? [['default', ingles ? 'Default' : texto('default')], ...ops] : ops
+    return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}">${opcionesSelect(v, lista)}</select></label>`
   }
   const def = s.defs.get(f.key)
   if (!def) return ''
@@ -273,11 +289,11 @@ async function buscarJuego(): Promise<boolean> {
 }
 
 function presetActual(): string {
-  for (const p of presets) {
-    if (valor('texture_detail') === p.texturas && valor('draw_scale') === p.distancia && calidades.every(k => valor(k) === p.nivel)) return p.id
-  }
+  const ns = gruposGraf.map(nivelDeGrupo)
+  const iguales = presets.find(p => ns.every(n => n === p.nivel))
+  if (iguales) return iguales.id
   try { const g = localStorage.getItem('tv67.preset'); if (g && presets.some(p => p.id === g)) return g } catch { /* sesión */ }
-  return presets.find(p => p.nivel === valor('texture_quality'))?.id ?? 'alto'
+  return presets.find(p => p.nivel === ns[0])?.id ?? 'alto'
 }
 
 function pintarF1(): void {
@@ -571,20 +587,44 @@ async function arrancar(tipo: 'play' | 'shaders'): Promise<void> {
   } catch (e) { s.jugarTrasShaders = false; aviso(String(e), true) }
 }
 
+// Lo que pone un grupo a un nivel (solo valores que el ajuste admite).
+function cambiosDeGrupo(g: GrupoGrafico, n: Nivel): Values {
+  const cambios: Values = {}
+  const vale = (k: string, v: string) => s.defs.get(k)?.choices.includes(v) ?? false
+  for (const k of g.calidades) if (vale(k, n)) cambios[k] = n
+  for (const [k, por] of Object.entries(g.numeros ?? {})) if (vale(k, por[n])) cambios[k] = por[n]
+  return cambios
+}
+// Nivel que tiene ahora un grupo: el de su primer ajuste de calidad (o de su primer número).
+function nivelDeGrupo(g: GrupoGrafico): string {
+  if (g.calidades.length) { const v = valor(g.calidades[0]); return niveles.includes(v as Nivel) ? v : 'default' }
+  const [k, por] = Object.entries(g.numeros ?? {})[0] ?? []
+  if (!k) return 'default'
+  const v = valor(k)
+  return niveles.find(n => por[n] === v) ?? 'default'
+}
+
 function aplicarPreset(id: string): void {
   const p = presets.find(x => x.id === id)
   if (!p) return
   s.config.launch.console = p.consola
-  const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad, motion_blur: 'off', depth_of_field: 'off' }
-  const vale = (k: string, v: string) => s.defs.get(k)?.choices.includes(v) ?? false
-  for (const k of [...calidades, ...calidadesOcultas]) if (vale(k, p.nivel)) cambios[k] = p.nivel
-  for (const [k, v] of Object.entries(numerosOcultos[p.nivel] ?? {})) if (vale(k, v)) cambios[k] = v
+  const cambios: Values = { motion_blur: 'off', depth_of_field: 'off' }
+  for (const g of gruposGraf) Object.assign(cambios, cambiosDeGrupo(g, p.nivel as Nivel))
   try { localStorage.setItem('tv67.preset', p.id) } catch { /* sesión */ }
   void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Preset') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
     .catch(e => aviso(String(e), true))
 }
 
 function conectarFilas(): void {
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-grupo]')) {
+    sel.onchange = () => {
+      const g = gruposGraf.find(x => x.key === sel.dataset.grupo)
+      if (!g || !niveles.includes(sel.value as Nivel)) return
+      void guardarAjustes(cambiosDeGrupo(g, sel.value as Nivel))
+        .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
+        .catch(e => aviso(String(e), true))
+    }
+  }
   for (const r of document.querySelectorAll<HTMLInputElement>('input[data-ajuste-rango]')) {
     const ops = (r.dataset.ops ?? '').split('|')
     const etiqueta = () => { const v = ops[Number(r.value)]; const b = r.parentElement?.querySelector('.tv-desl-v'); if (b) b.textContent = v === 'off' ? (ingles ? 'Off' : 'Sin nitidez') : Math.round(Number(v) * 100) + ' %' }
