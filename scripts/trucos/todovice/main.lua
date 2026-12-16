@@ -6,7 +6,7 @@ local ultimo = 0
 
 local function aplicarInvencible()
   local me = vh.native("PLAYER::PLAYER_PED_ID")
-  if me == nil then return end
+  if me == nil or me == 0 then return end
   vh.native("ENTITY::SET_ENTITY_INVINCIBLE", me, invencible)
   vh.native("ENTITY::SET_ENTITY_CAN_BE_DAMAGED", me, not invencible)
 end
@@ -24,6 +24,7 @@ local function vehiculo(nombre)
 end
 
 local function orden(linea)
+  vh.log("TodoVice orden: " .. linea)
   local k, v = linea:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
   if k == "invencible" then
     invencible = (v == "1")

@@ -244,6 +244,7 @@ fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
             } else {
                 let _ = w.hide();
                 devolver_foco_juego(false);
+                soltar_teclas_pendientes();
             }
             subir_metricas(&app2);
             return;
@@ -340,11 +341,13 @@ pub fn enviar_truco(cmd: String) -> Result<(), String> {
         return Err("orden vacía".into());
     }
     // Dinero y armas: atajos de ViceMenu (F14/F15, puestos por INSTALAR-TRUCOS en ViceMenu.ini).
+    // ViceMenu solo lee sus atajos con el juego delante: con el F1 abierto se guardan
+    // y se pulsan al cerrarlo, cuando el juego vuelve a tener el foco.
     if linea.starts_with("armas") {
-        return pulsar_tecla(0x7D); // F14 = Give every weapon
+        return tecla_para_juego(0x7D); // F14 = Give every weapon
     }
     if linea.starts_with("dinero") {
-        return pulsar_tecla(0x7E); // F15 = Add cash (story cheat)
+        return tecla_para_juego(0x7E); // F15 = Add cash (story cheat)
     }
     // Invencible y vehículo: el mod Lua `todovice` de ViceMenu lee mods\scripts\todovice\orden.txt.
     let dir = std::env::current_exe().map_err(|e| e.to_string())?
@@ -354,6 +357,29 @@ pub fn enviar_truco(cmd: String) -> Result<(), String> {
     }
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("orden.txt")).map_err(|e| e.to_string())?;
     writeln!(f, "{linea}").map_err(|e| e.to_string())
+}
+
+static TECLAS_PENDIENTES: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+fn tecla_para_juego(vk: u16) -> Result<(), String> {
+    if MENU_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Ok(mut v) = TECLAS_PENDIENTES.lock() { if !v.contains(&vk) { v.push(vk) } }
+        return Ok(());
+    }
+    pulsar_tecla(vk)
+}
+
+/// Pulsa las teclas guardadas mientras el F1 estaba abierto, ya con el juego delante.
+fn soltar_teclas_pendientes() {
+    let teclas: Vec<u16> = TECLAS_PENDIENTES.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+    if teclas.is_empty() { return }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        for vk in teclas {
+            let _ = pulsar_tecla(vk);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    });
 }
 
 #[cfg(windows)]
