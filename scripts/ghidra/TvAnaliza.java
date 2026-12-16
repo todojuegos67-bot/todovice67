@@ -119,7 +119,12 @@ public class TvAnaliza extends GhidraScript {
             out.println("pdata: 0x" + Long.toHexString(pBeg[i]) + " - 0x" + Long.toHexString(pEnd[i]));
         } else {
             f = getFunctionContaining(addr(rva));
-            out.println("AVISO: RVA fuera de .pdata (¿fragmento/hoja?)");
+            if (f == null) {
+                // Función hoja (sin .pdata): es destino de una llamada, se crea ahí mismo.
+                disassemble(addr(rva));
+                f = createFunction(addr(rva), null);
+            }
+            out.println("AVISO: RVA fuera de .pdata (función hoja, creada en esa dirección)");
         }
         if (f == null) { out.println("no se pudo crear la función"); return; }
         long fs = f.getEntryPoint().getOffset() - base;
