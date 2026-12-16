@@ -1416,18 +1416,44 @@ static RUNTIME_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 /// TodoVice 67: a runtime call over a second (the driver compiling FSR 4's
 /// shaders the first time) shows the compiling panel at the bottom, with a
 /// moving bar and the seconds, so a long first compile is not taken for a hang.
+static ULTIMA_COMPILA: AtomicU64 = AtomicU64::new(0);
+
+fn archivo_compila() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("TodoVice67").join("fsr4-compila-s.txt"))
+}
+
+/// Segundos que tardó la última compilación de FSR 4 en este PC (35 si no se sabe).
+fn compila_esperada() -> f32 {
+    archivo_compila().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse::<f32>().ok())
+        .filter(|s| *s >= 2.0).unwrap_or(35.0)
+}
+
+fn guardar_compila(secs: u64) {
+    if secs < 3 { return }
+    if let Some(f) = archivo_compila() {
+        if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+        let _ = std::fs::write(f, secs.to_string());
+    }
+}
+
 fn runtime_panel(shown: &mut bool, tick: &mut u16) {
     let long = RUNTIME_SINCE.lock().unwrap_or_else(|e| e.into_inner())
         .filter(|t| t.elapsed() >= Duration::from_secs(1))
-        .map(|t| t.elapsed().as_secs());
+        .map(|t| t.elapsed().as_secs_f32());
     match long {
         Some(secs) => {
             use crate::overlay::{Band, Panel, Row, Span, Tone};
             const COLUMNS: u16 = 40;
             *tick = tick.wrapping_add(1);
-            let count = format!("{secs} s");
-            // Indeterminate bar: fills and starts again, so it is seen moving.
-            let filled = ((u32::from(*tick % 8) + 1) * u32::from(u16::MAX) / 8) as u16;
+            // Porcentaje y tiempo restante sobre lo que tardó la última vez en este PC
+            // (35 s si nunca se midió); si se pasa, la estimación se estira y no llega al 100 % antes de acabar.
+            let esperado = compila_esperada().max(secs * 1.15);
+            let pct = ((secs / esperado) * 100.0).clamp(1.0, 99.0);
+            let queda = (esperado - secs).max(1.0).ceil() as u32;
+            let count = format!("{pct:.0} % · quedan {queda} s");
+            let filled = (pct / 100.0 * f32::from(u16::MAX)) as u16;
+            let secs = secs as u32;
+            ULTIMA_COMPILA.store(u64::from(secs.max(1)), std::sync::atomic::Ordering::Relaxed);
             crate::overlay::show_at_top(Panel {
                 columns: COLUMNS,
                 rows: vec![
@@ -1440,12 +1466,13 @@ fn runtime_panel(shown: &mut bool, tick: &mut u16) {
             });
             if *tick % 4 == 1 {
                 // El lanzador lo lee y abre el aviso en su ventana (la del juego no se pinta mientras tanto).
-                tracing::info!("FSR 4: compilando shaders {secs} s");
+                tracing::info!("FSR 4: compilando shaders {secs} s ({pct:.0} %, quedan {queda} s)");
             }
             *shown = true;
         }
         None if *shown => {
             tracing::info!("FSR 4: shaders compilados");
+            guardar_compila(ULTIMA_COMPILA.swap(0, std::sync::atomic::Ordering::Relaxed));
             crate::overlay::hide_top();
             *shown = false;
         }
