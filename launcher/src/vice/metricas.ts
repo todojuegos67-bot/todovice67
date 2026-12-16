@@ -16,6 +16,8 @@ let muestra: Muestra | undefined
 let juego: EstadoJuego | undefined
 const media: number[] = [], picos: number[] = []
 let ultimaMuestra = -1
+// FPS mostrados suavizados (media de unos 3 s) para que el número no salte cada segundo.
+let fpsSuave = 0
 
 function pintar(): void {
   const filas: [string, string, string][] = []
@@ -46,7 +48,7 @@ function pintar(): void {
   }
   if (juego?.perfil) filas.push(['', juego.perfil, caqui])
   // Como en Demon's Souls: los FPS que se ven en grande y, con frame generation, los reales al lado.
-  const reales = juego?.fps ?? 0
+  const reales = fpsSuave
   const fps = reales > 0 ? (gen > 0 ? `FPS ${Math.round(reales * (gen + 1))}  (real ${Math.round(reales)})` : `FPS ${Math.round(reales)}`) : ''
   const fpsCol = gen > 0 ? fgCol : blanco
   const tope = 40, w = 300, h = 90
@@ -95,6 +97,8 @@ export function iniciarPanel(): void {
     if (payload.muestra !== undefined && payload.muestra !== ultimaMuestra && payload.ms > 0) {
       ultimaMuestra = payload.muestra
       media.push(payload.ms); picos.push(payload.picos ?? payload.ms)
+      const ahora = payload.fps > 0 ? payload.fps : 0
+      fpsSuave = fpsSuave > 0 && ahora > 0 ? fpsSuave * 0.66 + ahora * 0.34 : ahora
       while (media.length > 60) { media.shift(); picos.shift() }
     }
     pintar()

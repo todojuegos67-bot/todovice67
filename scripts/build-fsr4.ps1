@@ -21,6 +21,8 @@ param(
     [Parameter(Mandatory)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
+# git escribe su progreso en stderr: con la salida redirigida, PowerShell 5.1 lo tomaria por error.
+function Invoke-Git { $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; & git @args 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE; $ErrorActionPreference = $old; $global:LASTEXITCODE = $code }
 trap { Write-Host "FSR 4 ERROR: $($_.Exception.Message)"; Write-Host $_.InvocationInfo.PositionMessage; break }
 $commit = '01446e6a74888bf349652fcf2cbf5f642d30c2bf'
 $stamp = "todovice-fsr4-int8+mfg v2 $commit"
@@ -36,24 +38,25 @@ if ((Test-Path -LiteralPath (Join-Path $Out 'amd_fidelityfx_upscaler_dx12.dll'))
 $sdk = Join-Path $Work 'sdk'
 if (-not (Test-Path -LiteralPath (Join-Path $sdk '.git'))) {
     New-Item -ItemType Directory -Force -Path $Work | Out-Null
-    git clone --filter=blob:none --no-checkout https://github.com/WinLinux1028/FidelityFX-SDK_WithFSR4 $sdk
+    Invoke-Git clone --filter=blob:none --no-checkout https://github.com/WinLinux1028/FidelityFX-SDK_WithFSR4 $sdk
     if ($LASTEXITCODE) { throw 'git clone del SDK de AMD fallo' }
-    git -C $sdk sparse-checkout set Kits/FidelityFX
+    Invoke-Git -C $sdk sparse-checkout set Kits/FidelityFX
     if ($LASTEXITCODE) { throw 'git sparse-checkout fallo' }
 }
-git -C $sdk fetch --filter=blob:none origin $commit
+Invoke-Git -C $sdk fetch --filter=blob:none origin $commit
+if ($LASTEXITCODE) { throw 'git fetch del SDK de AMD fallo' }
 # Los archivos tal cual estan en GitHub (sin pasar a CRLF): asi el parche de frame generation entra.
-git -C $sdk config core.autocrlf false
-git -C $sdk checkout -f $commit
+Invoke-Git -C $sdk config core.autocrlf false
+Invoke-Git -C $sdk checkout -f $commit
 if ($LASTEXITCODE) { throw "git checkout $commit fallo" }
-git -C $sdk checkout -f $commit -- .
-git -C $sdk clean -fdx -q
+Invoke-Git -C $sdk checkout -f $commit -- .
+Invoke-Git -C $sdk clean -fdx -q
 
 $fx = Join-Path $sdk 'Kits\FidelityFX'
 
 # --- Patch: AMD frame generation x2/x3/x4 (the Demon's Souls port's multi frame generation) ---
 $mfgPatch = Join-Path $PSScriptRoot 'fsr-mfg.patch'
-git -C $sdk apply --ignore-whitespace --whitespace=nowarn $mfgPatch
+Invoke-Git -C $sdk apply --ignore-whitespace --whitespace=nowarn $mfgPatch
 if ($LASTEXITCODE) { throw 'parche de frame generation x4 (fsr-mfg.patch) no se pudo aplicar' }
 $fsr4 = Join-Path $fx 'upscalers\fsr4'
 

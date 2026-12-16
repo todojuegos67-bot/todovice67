@@ -1189,6 +1189,10 @@ struct Presenting {
     /// The title's last present, and the time between its presents.
     last: Option<Instant>,
     interval: Duration,
+    /// TodoVice 67: when our pictures are shown ([`crate::fgpace`]), on a
+    /// clock of µs from `epoch`.
+    pace: crate::fgpace::Pace,
+    epoch: Instant,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     /// The next evaluation starts anew: the frame before it was not given
@@ -1227,6 +1231,8 @@ impl Presenting {
             waiting: VecDeque::new(),
             last: None,
             interval: Duration::from_micros(33_333),
+            pace: crate::fgpace::Pace::default(),
+            epoch: Instant::now(),
             earlier: None,
             anew: true,
             step: Duration::from_micros(33_333),
@@ -1650,6 +1656,7 @@ pub(crate) fn present(
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
+        p.pace.reset();
         p.anew = true;
         p.earlier = None;
         false
@@ -1815,6 +1822,7 @@ pub(crate) fn present(
             }
         }
         // The title's picture is in ours: shown from there, once.
+        p.pace.reset();
         p.anew = true;
         p.earlier = None;
         p.show(host, Shown::Kept);
@@ -1827,12 +1835,24 @@ pub(crate) fn present(
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
-    p.show(host, Shown::Generated(0));
-    let step = p.interval / (each + 1);
-    for k in 1..each {
-        p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
+    // TodoVice 67: the pictures at even steps of the title's median frame
+    // time, the first one step after the last one shown (half a step late at
+    // most) so frames that come in early show no two pictures back to back.
+    if reset {
+        p.pace.reset();
     }
-    p.waiting.push_back((now + step * each, Shown::Kept));
+    let plan = p.pace.title_frame(now.duration_since(p.epoch).as_micros() as u64, each);
+    let first = p.epoch + Duration::from_micros(plan.first_us);
+    let step = Duration::from_micros(plan.step_us);
+    if first <= now {
+        p.show(host, Shown::Generated(0));
+    } else {
+        p.waiting.push_back((first, Shown::Generated(0)));
+    }
+    for k in 1..each {
+        p.waiting.push_back((first + step * k, Shown::Generated(k as usize)));
+    }
+    p.waiting.push_back((first + step * each, Shown::Kept));
     drop(presenting);
     WAITING.notify_one();
     true
@@ -2386,6 +2406,7 @@ pub(crate) fn before_resize() {
     let Some(p) = presenting.as_mut() else { return };
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
     p.waiting.clear();
+    p.pace.reset();
     p.anew = true;
     p.earlier = None;
     p.wait();

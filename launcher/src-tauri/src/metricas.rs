@@ -170,9 +170,53 @@ static MENU_VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 const MENU: &str = "menu-f1";
 
 /// Menú F1 con el estilo del lanzador: ventana transparente encima del juego, con el foco mientras está abierta.
+/// La ventana del juego que tenía el foco al abrir F1: se le devuelve al cerrarlo
+/// (si no, el juego se queda sin foco y parece colgado) y recibe el Alt+F4.
+static VENTANA_JUEGO: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+fn guardar_foco_juego() {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: solo lee qué ventana tiene el foco.
+    let h = unsafe { GetForegroundWindow() };
+    if !h.0.is_null() {
+        VENTANA_JUEGO.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(windows)]
+fn devolver_foco_juego(cerrar: bool) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, SetForegroundWindow, WM_CLOSE};
+    let h = VENTANA_JUEGO.load(std::sync::atomic::Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    let hwnd = HWND(h as *mut std::ffi::c_void);
+    // SAFETY: la ventana se comprueba antes; solo se le da el foco o se le pide cerrarse.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        if cerrar {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        } else {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn guardar_foco_juego() {}
+#[cfg(not(windows))]
+fn devolver_foco_juego(_cerrar: bool) {}
+
 fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
     use tauri::Manager;
-    MENU_VISIBLE.store(visible, std::sync::atomic::Ordering::Relaxed);
+    let antes = MENU_VISIBLE.swap(visible, std::sync::atomic::Ordering::Relaxed);
+    if visible && !antes {
+        guardar_foco_juego();
+    }
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app2.get_webview_window(MENU) {
@@ -181,6 +225,7 @@ fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
                 let _ = w.set_focus();
             } else {
                 let _ = w.hide();
+                devolver_foco_juego(false);
             }
             return;
         }
@@ -201,6 +246,19 @@ fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
             .inner_size(f64::from(size.width) / scale, f64::from(size.height) / scale)
             .build()
         {
+            // Alt+F4 con F1 abierto: no se destruye el menú; se oculta y se cierra el juego,
+            // que es lo que quiere quien pulsa Alt+F4.
+            let app3 = app2.clone();
+            w.on_window_event(move |e| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                    MENU_VISIBLE.store(false, std::sync::atomic::Ordering::Relaxed);
+                    if let Some(w) = app3.get_webview_window(MENU) {
+                        let _ = w.hide();
+                    }
+                    devolver_foco_juego(true);
+                }
+            });
             let _ = w.set_focus();
         }
     });

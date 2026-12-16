@@ -591,8 +591,20 @@ async function arrancar(tipo: 'play' | 'shaders'): Promise<void> {
 function cambiosDeGrupo(g: GrupoGrafico, n: Nivel): Values {
   const cambios: Values = {}
   const vale = (k: string, v: string) => s.defs.get(k)?.choices.includes(v) ?? false
-  for (const k of g.calidades) if (vale(k, n)) cambios[k] = n
-  for (const [k, por] of Object.entries(g.numeros ?? {})) if (vale(k, por[n])) cambios[k] = por[n]
+  // El primer ajuste de cada grupo (el que se ve) sigue el nivel siempre. Los ocultos solo en Ultra
+  // (todo al máximo) y en Medio/Bajo (para ahorrar); en Alto se quedan como los pone el juego:
+  // ponerlos todos en Alto bajó de ~40 a ~33 FPS en tu partida (log del 16/12 03:39).
+  const ocultosAlJuego = n === 'high'
+  g.calidades.forEach((k, i) => {
+    if (i > 0 && ocultosAlJuego) cambios[k] = 'default'
+    else if (vale(k, n)) cambios[k] = n
+  })
+  const numeros = Object.entries(g.numeros ?? {})
+  numeros.forEach(([k, por], i) => {
+    const principal = g.calidades.length === 0 ? i === 0 || k.endsWith('_density') : false
+    if (ocultosAlJuego && !principal) cambios[k] = 'default'
+    else if (vale(k, por[n])) cambios[k] = por[n]
+  })
   return cambios
 }
 // Nivel que tiene ahora un grupo: el de su primer ajuste de calidad (o de su primer número).
