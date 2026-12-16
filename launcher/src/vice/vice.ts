@@ -75,13 +75,13 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
-  { id: 'reescalado', pestana: 'pantalla', titulo: 'Reescalado', filas: [
+  { id: 'reescalado', pestana: 'graficos', titulo: 'Reescalado y nitidez', filas: [
     A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
     L('dlssPreset', 'Modelo de DLSS', [['default', 'Predeterminado (K)'], ['M', 'M'], ['L', 'L'], ['K', 'K']]),
     A('ray_reconstruction', 'Ray Reconstruction'), A('neural_rendering', 'Neural Rendering (DLSS 5)'), A('neural_rendering_scale', 'Resolución de Neural Rendering'),
     A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal'), A('sharpen_intensity', 'Nitidez del juego'),
   ] },
-  { id: 'fg', pestana: 'pantalla', titulo: 'Frame generation y anti-lag', filas: [
+  { id: 'fg', pestana: 'graficos', titulo: 'Frame generation y anti-lag', filas: [
     A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (NVIDIA Reflex)'),
     A('frame_warp', 'Reflex 2 Frame Warp'), A('frame_warp_reach', 'Alcance de Frame Warp'), L('useMfgUnlocker', 'Desbloqueo multi-FG (RTX 40)', SN),
   ] },
@@ -149,7 +149,7 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
   { id: 'f1-graf', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
     ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
   ] },
-  { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'pantalla', filas: [
+  { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'graficos', filas: [
     A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez del reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
     A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (Reflex)'),
   ] },
@@ -297,7 +297,7 @@ function presetActual(): string {
 
 function pintarF1(): void {
   const app = document.getElementById('app')!
-  const tabs: [Pestana, string][] = [['graficos', trad('Gráficos')], ['pantalla', trad('Pantalla')], ['teclado', trad('Teclado y ratón')]]
+  const tabs: [Pestana, string][] = [['graficos', trad('Gráficos')], ['teclado', trad('Teclado y ratón')]]
   if (!tabs.some(([id]) => id === s.pestana)) s.pestana = 'graficos'
   app.innerHTML = `<div class="tv-f1-velo"></div>
   <aside class="tv-cajon tv-f1">
@@ -348,7 +348,7 @@ function marcarFoco(): void {
   el.scrollIntoView({ block: 'nearest' })
 }
 function cambiarPestana(paso: number): void {
-  const ids: Pestana[] = ['graficos', 'pantalla', 'teclado']
+  const ids: Pestana[] = ['graficos', 'teclado']
   const i = Math.max(0, ids.indexOf(s.pestana))
   s.pestana = ids[(i + paso + ids.length) % ids.length]; s.foco = 0; pintarF1()
 }
@@ -435,7 +435,7 @@ function pintar(): void {
           <button id="tv-componentes">${s.componentesFaltan ? `Instalar (${s.componentesFaltan})` : 'Comprobar'}</button></div>
         <div class="tv-fila"><span>Shaders</span><button id="tv-preparar">Preparar ahora</button></div>
       </details>` : ''}
-      ${grupos.filter(g => (g.pestana ?? 'avanzado') === s.pestana).map((g, i) => `<details class="tv-grupo"${s.pestana !== 'avanzado' && i === 0 ? ' open' : ''}><summary>${esc(g.titulo)}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
+      ${grupos.filter(g => (g.pestana ?? 'avanzado') === s.pestana).map((g, i) => `<details class="tv-grupo"${s.pestana === 'graficos' || i === 0 ? ' open' : ''}><summary>${esc(g.titulo)}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
       ${s.pestana === 'teclado' ? tecladoHtml().replace('<details class="tv-grupo">', '<details class="tv-grupo" open>') : ''}
       ${s.pestana === 'juego' ? `<details class="tv-grupo"><summary>Partidas</summary>
         <div class="tv-fila"><span>Carpeta de las partidas</span><button id="tv-partidas">Abrir carpeta</button></div>
