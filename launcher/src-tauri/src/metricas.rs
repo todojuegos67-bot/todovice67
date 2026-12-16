@@ -211,6 +211,21 @@ fn guardar_foco_juego() {}
 #[cfg(not(windows))]
 fn devolver_foco_juego(_cerrar: bool) {}
 
+/// El panel F8 vuelve a quedar encima de todo (abrir y cerrar F1, o devolver el foco
+/// al juego, lo dejaba detrás de la ventana del juego).
+fn subir_metricas(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if !VISIBLE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(m) = app.get_webview_window(ETIQUETA) {
+        let _ = m.set_always_on_top(false);
+        let _ = m.set_always_on_top(true);
+        let _ = m.show();
+        let _ = m.set_ignore_cursor_events(true);
+    }
+}
+
 fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
     use tauri::Manager;
     let antes = MENU_VISIBLE.swap(visible, std::sync::atomic::Ordering::Relaxed);
@@ -227,6 +242,7 @@ fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
                 let _ = w.hide();
                 devolver_foco_juego(false);
             }
+            subir_metricas(&app2);
             return;
         }
         if !visible {
@@ -260,6 +276,7 @@ fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
                 }
             });
             let _ = w.set_focus();
+            subir_metricas(&app2);
         }
     });
 }

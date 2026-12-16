@@ -740,13 +740,15 @@ async function iniciar(): Promise<void> {
     let met = false
     for (const l of payload) { cambio = s.shaders.ingest(l.text) || cambio; met = leerMetricas(l.text) || met }
     if (cambio) pintarShaders()
-    if (met) void emit('metricas-estado', estadoMetricas())
+    // Solo la ventana principal alimenta el panel F8: la del menú F1 también recibe el registro,
+    // y si emitía su propio estado (empezado de cero al abrir F1) el panel saltaba entre los dos.
+    if (met && !modoF1) void emit('metricas-estado', estadoMetricas())
   })
   await listen<UpdateProgress>('update-progress', ({ payload }) => {
     s.progresoAct = payload
     const t = document.querySelector('#tv-act-aviso span'); if (t) t.textContent = progresoTexto()
   })
-  await listen('metricas-pide', () => void emit('metricas-estado', estadoMetricas()))
+  if (!modoF1) await listen('metricas-pide', () => void emit('metricas-estado', estadoMetricas()))
   s.boot = await invoke<Bootstrap>('bootstrap')
   s.config = s.boot.config
   s.defs = new Map(s.boot.definitions.map(d => [d.key, d]))
