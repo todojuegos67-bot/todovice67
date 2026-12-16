@@ -4973,6 +4973,7 @@ pub(crate) struct DeferredRefreshBatch<'a> {
 impl DeferredRefreshBatch<'_> {
     #[inline]
     pub(crate) fn refresh(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: u64, len: u64, ask: Ask) {
+        shadow.tv_touch(ask.who());
         let len = len.min(shadow.left(address)) as usize;
         let address = address as usize;
         let key = (std::sync::Arc::as_ptr(shadow) as usize, address, len);
@@ -4983,6 +4984,7 @@ impl DeferredRefreshBatch<'_> {
 
     #[inline]
     pub(crate) fn hold_plain(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) {
+        shadow.tv_touch(crate::askwhy::Who::HeapViews);
         let copy = std::sync::Arc::as_ptr(shadow) as usize;
         let lately = &self.held_lately[held_lately_set(copy)];
         if lately.contains(copy) {

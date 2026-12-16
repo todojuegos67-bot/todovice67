@@ -616,6 +616,12 @@ impl Held {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether the copy holds any final range (`LARP_TV_VRAM`: such a copy
+    /// is never let go cold, `crate::shadow`).
+    pub(crate) fn any(&self) -> bool {
+        !self.lock().is_empty()
+    }
+
     /// `[a, b)` of `f` is in the copy now, at `f`'s generation.
     fn mark(&self, f: &Final, a: usize, b: usize) {
         let mut held = self.lock();
