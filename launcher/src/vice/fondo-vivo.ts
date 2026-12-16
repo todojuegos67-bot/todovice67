@@ -1,5 +1,5 @@
 // Fondo vivo de TodoVice 67: la imagen NO se mueve; se animan efectos encima, en la GPU (WebGL), a la frecuencia del monitor.
-// Máscaras (mascaras.png): R = agua (abajo) y pelo de Lucía (arriba, uv.y < 0.56), G = palmeras, B = letras del logo, A = cielo.
+// Máscaras (mascaras.png): R = agua (abajo) y pelo de ella (arriba, uv.y < 0.6), G = palmeras, B = letras del logo, A = cielo.
 const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; v.y = 1.0-v.y; gl_Position = vec4(p,0.,1.); }`
 const FS = `precision highp float;
 varying vec2 v; uniform sampler2D img, msk; uniform float t; uniform vec2 esc, des;
@@ -9,22 +9,26 @@ float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
 void main(){
   vec2 uv = v*esc + des;                       // recorte tipo "cover", fijo
   vec4 m = texture2D(msk, uv);
-  // Palmera de la derecha (la única que se mueve): se dobla con el viento alrededor de la base del
-  // tronco, más cuanto más alto, con rachas lentas; las hojas tiemblan un poco más en las puntas.
+  // Palmeras (grande de la izquierda, las dos pequeñas del logo y la grande de la derecha): cada una
+  // gira un poco alrededor de su copa con rachas de viento; la máscara G pesa 0 en troncos y copa y
+  // sube hacia las puntas de las hojas, así que solo se mueven las hojas.
   if (m.g > 0.004) {
-    vec2 base = vec2(0.986, 0.651), copa = vec2(0.937, 0.244);
-    vec2 d = (uv - base) * vec2(1.7778, 1.);            // espacio con el aspecto de la imagen
-    float altura = clamp((base.y - uv.y) / 0.62, 0., 1.);
-    float doblez = pow(altura, 1.7);
+    vec2 c0 = vec2(0.092, 0.083), c1 = vec2(0.154, 0.152), c2 = vec2(0.346, 0.193), c3 = vec2(0.9375, 0.185);
+    vec2 asp = vec2(1.7778, 1.);
+    float d0 = length((uv-c0)*asp), d1 = length((uv-c1)*asp), d2 = length((uv-c2)*asp), d3 = length((uv-c3)*asp);
+    vec2 copa = c0; float fase = 0.;
+    if (d1 < d0) { copa = c1; fase = 1.7; d0 = d1; }
+    if (d2 < d0) { copa = c2; fase = 3.1; d0 = d2; }
+    if (d3 < d0) { copa = c3; fase = 4.6; }
+    vec2 d = (uv - copa) * asp;
     float viento = 0.62 + 0.38 * (0.5 + 0.5*sin(t*0.21)) * (0.5 + 0.5*sin(t*0.13 + 1.7));
-    float ang = (sin(t*0.78) * 0.62 + sin(t*1.61 + 1.1) * 0.26 + sin(t*2.9 + 0.4) * 0.12) * 0.021 * viento * doblez;
-    vec2 giro = vec2(-d.y, d.x) * ang;                  // rotación pequeña alrededor de la base
-    float puntas = smoothstep(0.03, 0.17, length((uv - copa) * vec2(1.7778, 1.)));
-    vec2 temblor = vec2(sin(t*3.6 + uv.y*38. + uv.x*21.) + 0.5*sin(t*6.1 + uv.y*71.), cos(t*3.1 + uv.x*33.) + 0.5*cos(t*5.3 + uv.x*64.)) * 0.0024 * puntas * viento * doblez;
+    float ang = (sin(t*0.78 + fase) * 0.62 + sin(t*1.61 + 1.1 + fase) * 0.26 + sin(t*2.9 + 0.4 + fase*1.3) * 0.12) * 0.035 * viento;
+    vec2 giro = vec2(-d.y, d.x) * ang;
+    vec2 temblor = vec2(sin(t*3.6 + uv.y*38. + uv.x*21.) + 0.5*sin(t*6.1 + uv.y*71.), cos(t*3.1 + uv.x*33.) + 0.5*cos(t*5.3 + uv.x*64.)) * 0.0012 * viento;
     uv -= (vec2(giro.x / 1.7778, giro.y) + temblor) * m.g;
   }
-  // R arriba es el pelo de Lucía; abajo, el agua.
-  float pelo = m.r * (1. - step(0.56, uv.y)), agua = m.r - pelo;
+  // R arriba es el pelo de ella (uv.y < 0.46); abajo, el agua (uv.y > 0.72).
+  float pelo = m.r * (1. - step(0.6, uv.y)), agua = m.r - pelo;
   // Pelo: la coleta se mece con la brisa; ondas que bajan por los mechones, más en las puntas
   // (la máscara ya pesa más lejos de la raíz), con rachas lentas.
   if (pelo > 0.004) {
@@ -42,7 +46,7 @@ void main(){
   float s = n(uv*vec2(260.,1500.) + vec2(t*0.9, 0.)) * n(uv*vec2(90.,500.) - vec2(t*0.35, 0.));
   c += pow(max(s-0.42, 0.)*2.6, 3.) * vec3(1.,.9,.78) * 2.2 * agua;
   // Sol: resplandor que late y rayos de luz que giran despacio.
-  vec2 sol = vec2(0.271, 0.143); vec2 d = (uv - sol) * vec2(1.78, 1.);
+  vec2 sol = vec2(0.258, 0.20); vec2 d = (uv - sol) * vec2(1.78, 1.);
   float r = length(d), a = atan(d.y, d.x);
   c += vec3(1.,.72,.48) * exp(-r*r*140.) * (0.05 + 0.03*sin(t*1.4)) * m.a;
   float rayos = pow(abs(sin(a*9. + t*0.12)), 14.) + 0.6*pow(abs(sin(a*5. - t*0.08 + 1.)), 18.);
