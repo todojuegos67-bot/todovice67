@@ -268,6 +268,17 @@ pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
     list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()).map(borrowed_host).collect()
 }
 
+/// The numbers ([`crate::host::HostList::id`]) of the host lists title list
+/// `this` was recorded into, its earlier parts first, without borrowing them
+/// (for what is keyed by the host list until its submission, `crate::dlssfg`).
+pub(crate) fn host_list_ids(this: This) -> Vec<u64> {
+    if this.is_null() {
+        return Vec::new();
+    }
+    let list = locked_recording(this);
+    list.earlier.iter().map(|p| p.host.id()).chain(list.host.as_ref().map(|h| h.id())).collect()
+}
+
 pub(crate) fn has_setup_sync(this: This) -> bool {
     !this.is_null() && locked_recording(this).syncs != 0
 }

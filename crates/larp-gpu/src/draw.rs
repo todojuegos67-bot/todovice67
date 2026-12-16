@@ -10573,12 +10573,28 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
+            self.composite_drawn(list);
         }
         self.queried(list, ran);
         if !ran {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
+        }
+    }
+
+    /// TodoVice 67: after a draw of the title's final composite
+    /// (`crate::pipeline::composite`), before its interface goes over the
+    /// same target: the first target copied for frame generation as the
+    /// picture without the HUD (`crate::dlssfg::composite_drawn`).
+    #[inline]
+    fn composite_drawn(&self, list: &HostList) {
+        let rank = crate::pipeline::composite(self.pipeline as This);
+        if rank == 0 {
+            return;
+        }
+        if let Some(&target) = self.targets.first() {
+            crate::dlssfg::composite_drawn(list, target as This, rank);
         }
     }
 
@@ -10764,6 +10780,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
+            self.composite_drawn(list);
         }
         let ran = prepared.is_some();
         self.queried(list, ran);

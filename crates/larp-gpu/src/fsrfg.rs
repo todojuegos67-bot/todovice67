@@ -322,6 +322,10 @@ pub(crate) struct Frame<'a> {
     /// The title's picture, in the same state; and the generated one's
     /// texture, in the state of unordered access. Each is left as it was.
     pub picture: &'a ID3D12Resource,
+    /// TodoVice 67: the picture before the title's HUD, of the picture's
+    /// size and format, in the state of a shader's read outside the pixel
+    /// stage, if there is one (`crate::dlssfg`'s composite copy).
+    pub hudless: Option<&'a ID3D12Resource>,
     /// One target for each frame to generate, earliest first (1 to 4; 2 or
     /// more only with TodoVice 67's own build of AMD's runtime).
     pub outputs: &'a [ID3D12Resource],
@@ -415,7 +419,7 @@ impl Context {
             generation_callback_context: std::ptr::null_mut(),
             enabled: true,
             allow_async: false,
-            hudless: Resource::NONE,
+            hudless: f.hudless.map_or(Resource::NONE, |h| ffx::resource(h, ffx::STATE_COMPUTE_READ)),
             flags: NO_SWAP_CHAIN,
             only_generated: false,
             rect,

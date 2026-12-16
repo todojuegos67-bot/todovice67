@@ -862,6 +862,28 @@ pub(crate) fn is_builder(this: This) -> bool {
     !this.is_null() && pipeline(this).builder
 }
 
+/// TodoVice 67: whether `shaders` draw the title's final composite, the last
+/// post-process pass before its interface (Scaleform) is drawn over the same
+/// target: 2 where the pixel program's container names `LateComposite`, 1
+/// where it names `PS_Composite` (`PS_EarlyComposite_*` is neither), else 0.
+/// Its target is the picture before the HUD (`crate::dlssfg::composite_drawn`).
+fn of_composite(shaders: &[Arc<Shader>]) -> u8 {
+    let Some(pixel) = shaders.iter().find(|s| s.stage == "pixel") else { return 0 };
+    let names = |name: &[u8]| pixel.container.windows(name.len()).any(|w| w == name);
+    if names(b"LateComposite") {
+        2
+    } else if names(b"PS_Composite") {
+        1
+    } else {
+        0
+    }
+}
+
+/// [`of_composite`] of the title's pipeline `this`.
+pub(crate) fn composite(this: This) -> u8 {
+    if this.is_null() { 0 } else { pipeline(this).composite }
+}
+
 /// Classifies a console program's store capabilities in a single GFX10 decode pass (#1700):
 /// `(stores, stores_by_address, stores_images)`. Unknown/undecodable programs or indirect
 /// jumps fail closed (`true`). Scratch stores never count as buffer or address stores.
@@ -922,6 +944,9 @@ struct Pipeline {
     quad: OnceLock<Arc<make::Pending>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
+    /// The title's final composite ([`of_composite`]): 2 `PS_LateComposite`,
+    /// 1 `PS_Composite`, 0 another.
+    composite: u8,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -1125,6 +1150,7 @@ fn hand_out(
     tracing::trace!(?shaders, "pipeline: created");
     let host = make::Pending::new(shaders.clone(), graphics);
     let builder = of_builder(&shaders);
+    let composite = of_composite(&shaders);
     // The structure builder's are never made; every other is queued for
     // the workers now, and listed for the next start.
     let host = if builder || shaders.is_empty() {
@@ -1143,6 +1169,7 @@ fn hand_out(
         host,
         quad,
         builder,
+        composite,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });

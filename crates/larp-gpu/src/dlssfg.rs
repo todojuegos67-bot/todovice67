@@ -878,6 +878,226 @@ fn submit_pending<T>(pending: &mut Vec<(usize, Option<T>)>, lists: &[This], mut 
     }
 }
 
+// TodoVice 67: the picture before the HUD. GTA VI draws its interface
+// (Scaleform) into the same target as the scene (its interface plane is
+// empty), so the picture the title presents has the HUD in it and the
+// generators moved the HUD and its text with the scene (trails). Its last
+// post-process pass (`PS_LateComposite`, else `PS_Composite`:
+// `crate::pipeline::composite`) runs right before the HUD: its target is
+// copied after that draw, kept by host list until the list is submitted,
+// and taken by the next present as the HUD-less colour of FSR's and DLSS's
+// frame generation where it has the picture's size and format.
+
+/// Our copy of the composite's target ([`composite_drawn`]), in
+/// [`INPUT_REST`] between the lists that use it.
+struct HudlessCopy {
+    texture: ID3D12Resource,
+    made_for: D3D12_RESOURCE_DESC,
+}
+
+/// A copy and what it is of.
+#[derive(Clone)]
+struct Hudless {
+    copy: Arc<HudlessCopy>,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    /// 2 late composite, 1 plain.
+    rank: u32,
+}
+
+/// Copies in flight at most: written by one frame's list, read by its
+/// present's list, held by the lists until they have run.
+const HUDLESS_SLOTS: usize = 6;
+static HUDLESS_COPIES: Mutex<Vec<Arc<HudlessCopy>>> = Mutex::new(Vec::new());
+/// Copies by the host list they were recorded on ([`HostList::id`]) until
+/// its submission; a few at most (a recording never submitted is dropped
+/// with the oldest).
+static HUDLESS_PENDING: Mutex<Vec<(u64, Hudless)>> = Mutex::new(Vec::new());
+static HUDLESS_PENDING_ANY: AtomicBool = AtomicBool::new(false);
+/// The last copy submitted, until the next present takes it.
+static HUDLESS_SUBMITTED: Mutex<Option<Hudless>> = Mutex::new(None);
+/// The best composite seen (2 late, 1 plain): a plain one is not copied
+/// once a late one has been.
+static HUDLESS_BEST: AtomicU32 = AtomicU32::new(0);
+static HUDLESS_COPIED: AtomicU64 = AtomicU64::new(0);
+/// A late composite's copy was not the presented picture's size or format
+/// (it runs before the upscaler, say): the plain composite's is taken.
+static HUDLESS_LATE_UNFIT: AtomicBool = AtomicBool::new(false);
+
+/// `LARP_HUDLESS=0` leaves the HUD-less copy out (the presented picture is
+/// given as before).
+fn hudless_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_HUDLESS").is_ok_and(|v| v.trim() == "0");
+        if !on {
+            tracing::info!("frame generation: no HUD-less picture (LARP_HUDLESS=0); the presented one is given");
+        }
+        on
+    })
+}
+
+/// A free copy like `made_for`: an idle one of the same shape, else one
+/// made in a free slot; `None` if all are held.
+fn hudless_copy(made_for: &D3D12_RESOURCE_DESC) -> Option<Arc<HudlessCopy>> {
+    let mut pool = held(&HUDLESS_COPIES);
+    let mut idle = None;
+    for (index, copy) in pool.iter().enumerate() {
+        if Arc::strong_count(copy) == 1 {
+            if copy.made_for == *made_for {
+                return Some(copy.clone());
+            }
+            idle = Some(index);
+        }
+    }
+    if idle.is_none() && pool.len() >= HUDLESS_SLOTS {
+        return None;
+    }
+    let made = Arc::new(HudlessCopy { texture: texture(made_for, INPUT_REST)?, made_for: *made_for });
+    match idle {
+        Some(index) => pool[index] = made.clone(),
+        None => pool.push(made.clone()),
+    }
+    Some(made)
+}
+
+/// A draw of the title's final composite (`rank`: 2 late, 1 plain;
+/// `crate::pipeline::composite`) was recorded on `list` into `target`: its
+/// first subresource is copied there, before the HUD goes over it.
+pub(crate) fn composite_drawn(list: &HostList, target: This, rank: u8) {
+    if generated_each() == 0 || !hudless_on() {
+        return;
+    }
+    let rank = u32::from(rank);
+    if rank == 2 && HUDLESS_LATE_UNFIT.load(Relaxed) {
+        return;
+    }
+    if rank < HUDLESS_BEST.fetch_max(rank, Relaxed) {
+        return;
+    }
+    let Some(source) = crate::resource::host_copy(target) else { return };
+    let (desc, _) = describe(&source.texture);
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 {
+        return;
+    }
+    let made_for = D3D12_RESOURCE_DESC {
+        Alignment: 0,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: Default::default(),
+        Flags: D3D12_RESOURCE_FLAG_NONE,
+        ..desc
+    };
+    let Some(copy) = hudless_copy(&made_for) else { return };
+    let _zone = larp_tracy::zone!("frame generation: copy the picture before the HUD");
+    use crate::barriers::{ACCESS_COPY_SOURCE, around, holds, record_textures};
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_TEXTURE_COPY_LOCATION, D3D12_TEXTURE_COPY_LOCATION_0, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+    };
+    // As `crate::list::copy_into_block`: a title texture bracketed to a
+    // copy's read where its layout here does not hold one (a target's
+    // does not), else ordered after the draw; ours by `uses`.
+    let bracket = if source.rest().is_none() {
+        list.layout_of_now(&source, 0)
+            .filter(|&l| !holds(l, ACCESS_COPY_SOURCE))
+            .map(|l| around(&source.texture, [0, 0, 0, 0, 0, 0], l, ACCESS_COPY_SOURCE))
+    } else {
+        None
+    };
+    crate::list::uses(list, target, ACCESS_COPY_SOURCE);
+    list.flush_pending_barriers();
+    if let Some([to, _]) = &bracket {
+        record_textures(&list.list, std::slice::from_ref(to));
+    } else if source.rest().is_none() {
+        crate::barriers::wait(list, crate::barriers::Wait::CopyBefore);
+    }
+    list.note_gpu_work();
+    list.bump_indirect_epoch();
+    // SAFETY: an open list; the title's texture copy-readable here, ours
+    // brought from its rest to a copy's destination and back; the list
+    // holds ours until it has run.
+    unsafe {
+        list.list.ResourceBarrier(&[transition(&copy.texture, INPUT_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+        let to = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::transmute_copy(&copy.texture),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        };
+        let from = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::transmute_copy(&source.texture),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        };
+        list.list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+        list.list.ResourceBarrier(&[transition(&copy.texture, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST)]);
+    }
+    if let Some([_, back]) = &bracket {
+        record_textures(&list.list, std::slice::from_ref(back));
+    } else if source.rest().is_none() {
+        crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
+    }
+    list.hold(Box::new(copy.clone()));
+    let size = [desc.Width as u32, desc.Height];
+    if HUDLESS_COPIED.fetch_add(1, Relaxed) == 0 {
+        tracing::info!(
+            size = format_args!("{}x{}", size[0], size[1]),
+            format = desc.Format.0,
+            shader = if rank == 2 { "PS_LateComposite" } else { "PS_Composite" },
+            "frame generation: the picture before the HUD is copied after the title's composite pass \
+             (LARP_HUDLESS=0: off)"
+        );
+    }
+    let key = list.id();
+    let mut pending = held(&HUDLESS_PENDING);
+    pending.retain(|(k, _)| *k != key);
+    if pending.len() >= 8 {
+        pending.remove(0);
+    }
+    pending.push((key, Hudless { copy, size, format: desc.Format, rank }));
+    HUDLESS_PENDING_ANY.store(true, Relaxed);
+}
+
+/// The title submits `lists` (before their host sides are taken): the
+/// copy the last of them made is the next present's.
+pub(crate) fn hudless_submitting(lists: &[This]) {
+    if !HUDLESS_PENDING_ANY.load(Relaxed) {
+        return;
+    }
+    let ids: Vec<u64> = lists.iter().flat_map(|&l| crate::list::host_list_ids(l)).collect();
+    let mut pending = held(&HUDLESS_PENDING);
+    for id in ids {
+        if let Some(i) = pending.iter().position(|(k, _)| *k == id) {
+            let (_, copy) = pending.remove(i);
+            *held(&HUDLESS_SUBMITTED) = Some(copy);
+        }
+    }
+    HUDLESS_PENDING_ANY.store(!pending.is_empty(), Relaxed);
+}
+
+/// The copy submitted since the last present, if it has `size` and
+/// `format` (said once where it does not).
+fn take_hudless(size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<HudlessCopy>> {
+    let copy = held(&HUDLESS_SUBMITTED).take()?;
+    if copy.size == size && copy.format == format {
+        return Some(copy.copy);
+    }
+    if copy.rank == 2 && !HUDLESS_LATE_UNFIT.swap(true, Relaxed) {
+        HUDLESS_BEST.store(1, Relaxed);
+        tracing::info!("frame generation: the late composite does not fit the presented picture; the plain one is tried");
+    }
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        tracing::info!(
+            composite = format_args!("{}x{} format {}", copy.size[0], copy.size[1], copy.format.0),
+            picture = format_args!("{}x{} format {}", size[0], size[1], format.0),
+            "frame generation: the picture before the HUD is not the presented picture's size or format; \
+             the presented one is given (said once)"
+        );
+    }
+    None
+}
+
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
 pub(crate) struct XefgInputs {
     pub(crate) depth: ID3D12Resource,
@@ -1605,6 +1825,8 @@ pub(crate) fn present(
     format: DXGI_FORMAT,
     plain: bool,
 ) -> bool {
+    // Taken at every present, so a copy is never given to a later one.
+    let composite = take_hudless(size, format);
     if crate::xefg::presents() {
         // Intel's swap chain generates (`crate::xefg`): one generator at a time.
         return false;
@@ -1621,7 +1843,7 @@ pub(crate) fn present(
                 drop_finished(&mut presenting);
             }
         }
-        return streamline_frame(host, swap_chain, shown, over, size, window, format, plain, target.1);
+        return streamline_frame(host, swap_chain, shown, over, size, window, format, plain, target.1, composite);
     }
     // FSR, shown by the layer; Streamline's goes off first.
     if SL_EACH.load(Relaxed) != 0 {
@@ -1769,6 +1991,7 @@ pub(crate) fn present(
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
                     picture: &pictures.kept,
+                    hudless: composite.as_ref().map(|c| &c.texture),
                     outputs: &pictures.generated,
                     size,
                     format,
@@ -1796,7 +2019,7 @@ pub(crate) fn present(
         }
     });
     // What the list names, until it has run.
-    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone())));
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), composite.clone())));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {
@@ -1988,6 +2211,7 @@ fn streamline_frame(
     format: DXGI_FORMAT,
     plain: bool,
     count: u32,
+    composite: Option<Arc<HudlessCopy>>,
 ) -> bool {
     let _zone = larp_tracy::zone!("frame generation: Streamline's inputs");
     let changed = count != SL_EACH.load(Relaxed);
@@ -2201,10 +2425,19 @@ fn streamline_frame(
                 state: INPUT_REST.0 as u32,
                 extent: extent(inputs.vectors_size[0], inputs.vectors_size[1]),
             },
-            hudless.as_ref().map(|kept| crate::streamline::Tag {
-                texture: kept,
-                state: PICTURE_REST.0 as u32,
-                extent: extent(window[0], window[1]),
+            hudless.as_ref().map(|kept| match composite.as_ref().filter(|_| !stretch && warped_for_present.is_none()) {
+                // The picture before the HUD (TodoVice 67), where there is
+                // one of the window's size and nothing warped what is shown.
+                Some(c) => crate::streamline::Tag {
+                    texture: &c.texture,
+                    state: INPUT_REST.0 as u32,
+                    extent: extent(window[0], window[1]),
+                },
+                None => crate::streamline::Tag {
+                    texture: kept,
+                    state: PICTURE_REST.0 as u32,
+                    extent: extent(window[0], window[1]),
+                },
             }),
             field.as_ref().filter(|_| field_recorded).map(|f| crate::streamline::Tag {
                 texture: &f.texture,
@@ -2214,7 +2447,7 @@ fn streamline_frame(
         );
     });
     let has_hudless = hudless.is_some();
-    p.retire(Box::new((hudless, inputs.copies.clone())));
+    p.retire(Box::new((hudless, inputs.copies.clone(), composite)));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {

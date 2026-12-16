@@ -814,6 +814,9 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             if this.is_null() { u32::MAX } else { queue(this).kind },
             lists.iter().flat_map(|&l| crate::list::host_parts(l)),
         );
+        // The picture before the HUD copied in these lists (TodoVice 67),
+        // taken while their host sides are still theirs.
+        crate::dlssfg::hudless_submitting(lists);
         if !this.is_null() {
             submit_cut(this, lists);
             return;
