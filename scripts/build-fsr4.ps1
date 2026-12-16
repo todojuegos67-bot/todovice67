@@ -133,7 +133,7 @@ foreach ($q in $presets) {
         }
     }
 }
-$quote = { param($a) if ($a -match '[\s"]') { '"' + $a.Replace('"', '\"') + '"' } else { $a } }
+$quote = { param($a) if ($a -match '[\s"\\:]') { '"' + $a.Replace('"', '\"') + '"' } else { $a } }
 $width = [Math]::Min(12, [Math]::Max(2, [Environment]::ProcessorCount))
 Write-Host "FSR 4: compilando $($jobs.Count) shaders INT8 con $width procesos a la vez..."
 $running = @()
