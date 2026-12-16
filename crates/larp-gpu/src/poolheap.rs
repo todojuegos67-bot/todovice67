@@ -1156,6 +1156,28 @@ fn castable_info(host: &crate::host::Host, desc: &D3D12_RESOURCE_DESC, casts: &[
     (info.SizeInBytes != u64::MAX && info.Alignment != 0).then_some((info.SizeInBytes, info.Alignment))
 }
 
+/// TodoVice (`TV_ALIAS:` line, every 30 s): the last layout's members, the
+/// MB they would hold with memory of their own, the MB its heaps hold, and
+/// host copies that fell back to memory of their own.
+/// Also the title's own members now: count, and the MB of their address
+/// ranges (with a host copy each, what the layer would hold for them).
+pub(crate) fn tv_alias_figures() -> (bool, u64, u64, u64, u64, u64, u64, u64) {
+    let c = |i: usize| COUNT[i].load(Relaxed);
+    let (title_n, title_bytes) = state().as_ref().map_or((0, 0), |s| {
+        (s.members.len() as u64, s.members.iter().map(|(&a, m)| m.end.saturating_sub(a) as u64).sum())
+    });
+    (
+        crate::cardmem::share_pool(),
+        title_n,
+        title_bytes,
+        LAST[0].load(Relaxed),
+        LAST[1].load(Relaxed),
+        LAST[2].load(Relaxed),
+        c(PLACED_TEXTURES) + c(PLACED_BUFFERS),
+        c(LATE) + c(UNLIKE) + c(REFUSED) + c(MORE_TILES) + c(NO_HEAP),
+    )
+}
+
 /// The diagnostics report's line.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report() {

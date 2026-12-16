@@ -68,6 +68,20 @@ pub(crate) fn second() {
         return;
     }
     line();
+    let (on, title_n, title_bytes, members, own, held, placed, fallbacks) = crate::poolheap::tv_alias_figures();
+    tracing::info!(
+        "TV_ALIAS: on={} (LARP_TV_ALIAS) pool del titulo: {} objetos, {}MB de direcciones | layout: miembros {} | propia {}MB -> heap {}MB, ahorro {}MB | copias colocadas {} | \
+         fallbacks (memoria propia) {}",
+        u8::from(on),
+        title_n,
+        title_bytes >> 20,
+        members,
+        own >> 20,
+        held >> 20,
+        own.saturating_sub(held) >> 20,
+        placed,
+        fallbacks,
+    );
 }
 
 fn line() {
