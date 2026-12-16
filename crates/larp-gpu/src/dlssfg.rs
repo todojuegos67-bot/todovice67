@@ -74,7 +74,7 @@
 //! steps aside meanwhile, and DLSS does not take over.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -977,6 +977,12 @@ pub(crate) fn composite_drawn(list: &HostList, target: This, rank: u8) {
     if generated_each() == 0 || !hudless_on() {
         return;
     }
+    // TV: the next draw into this target that is not the composite is the
+    // first of the interface: the copy is taken again right before it.
+    HUD_ARMED.store(target as usize, Relaxed);
+    if hudless_at().is_some() {
+        return;
+    }
     let rank = u32::from(rank);
     if rank == 2 && HUDLESS_LATE_UNFIT.load(Relaxed) {
         return;
@@ -984,6 +990,144 @@ pub(crate) fn composite_drawn(list: &HostList, target: This, rank: u8) {
     if rank < HUDLESS_BEST.fetch_max(rank, Relaxed) {
         return;
     }
+    copy_target(list, target, rank, if rank == 2 { "after PS_LateComposite" } else { "after PS_Composite" });
+}
+
+/// TV: the composite's target, until the first other draw into it.
+static HUD_ARMED: AtomicUsize = AtomicUsize::new(0);
+/// TV: the frame the `LARP_HUDLESS_AT` copy was last taken in (+1).
+static HUD_AT_FRAME: AtomicU64 = AtomicU64::new(0);
+/// TV: the presented picture's size (`w << 32 | h`), 0 before the first present.
+static HUD_PRESENT_SIZE: AtomicU64 = AtomicU64::new(0);
+/// TV: the frame whose draws into the presented size are listed (+1), and when the last list was said.
+static HUD_LIST_FRAME: AtomicU64 = AtomicU64::new(0);
+static HUD_LIST_NEXT_MS: AtomicU64 = AtomicU64::new(0);
+static HUD_LIST_AFTER: AtomicBool = AtomicBool::new(false);
+fn hud_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+/// TV: (name id, after the composite) of the listed frame, in draw order, distinct in a row.
+static HUD_LIST: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
+
+/// `LARP_HUDLESS_AT=<name part>`: the copy is taken right before the first
+/// draw each frame whose pixel program's name holds it (case ignored),
+/// instead of around the composite.
+fn hudless_at() -> Option<&'static str> {
+    static AT: OnceLock<Option<String>> = OnceLock::new();
+    AT.get_or_init(|| {
+        let at = std::env::var("LARP_HUDLESS_AT").ok().map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+        if let Some(at) = &at {
+            tracing::info!(at = %at, "TV_HUD: the picture before the HUD is copied before the first draw named like LARP_HUDLESS_AT");
+        }
+        at
+    })
+    .as_deref()
+}
+
+/// TV: once every 30 s, the pixel programs drawing into a target of the
+/// presented picture's size during one frame, in order (the last 15
+/// distinct; `*` after the composite).
+fn hud_list(target: This, id: u32, rank: u8) {
+    let frame = crate::frame::current() + 1;
+    let listed = HUD_LIST_FRAME.load(Relaxed);
+    if listed != frame {
+        if listed != 0 && listed < frame {
+            // The listed frame is over: said once, then a new one in 30 s.
+            if HUD_LIST_FRAME.compare_exchange(listed, 0, Relaxed, Relaxed).is_ok() {
+                let list = std::mem::take(&mut *held(&HUD_LIST));
+                let mut seen: Vec<u32> = Vec::new();
+                let mut order: Vec<String> = Vec::new();
+                for &(id, after) in list.iter().rev() {
+                    if seen.contains(&id) {
+                        continue;
+                    }
+                    seen.push(id);
+                    order.push(format!("{}{}", crate::tv_parpadeo::name(id), if after { "*" } else { "" }));
+                    if order.len() == 15 {
+                        break;
+                    }
+                }
+                order.reverse();
+                tracing::info!(
+                    draws = list.len(),
+                    "TV_HUD: pases en el destino del tamano de la imagen (ultimos 15 distintos, en orden; * = tras el composite): {}",
+                    order.join(" > ")
+                );
+            }
+            return;
+        }
+        let now = hud_ms();
+        if now < HUD_LIST_NEXT_MS.load(Relaxed) || HUD_PRESENT_SIZE.load(Relaxed) == 0 {
+            return;
+        }
+        if HUD_LIST_FRAME.compare_exchange(0, frame, Relaxed, Relaxed).is_err() {
+            return;
+        }
+        HUD_LIST_NEXT_MS.store(now + 30_000, Relaxed);
+        HUD_LIST_AFTER.store(false, Relaxed);
+        held(&HUD_LIST).clear();
+    }
+    let Some(source) = crate::resource::host_copy(target) else { return };
+    let (desc, _) = describe(&source.texture);
+    if ((desc.Width << 32) | u64::from(desc.Height)) != HUD_PRESENT_SIZE.load(Relaxed) {
+        return;
+    }
+    if rank != 0 {
+        HUD_LIST_AFTER.store(true, Relaxed);
+    }
+    let after = rank == 0 && HUD_LIST_AFTER.load(Relaxed);
+    let mut list = held(&HUD_LIST);
+    if list.last().is_none_or(|&(last, _)| last != id) && list.len() < 4096 {
+        list.push((id, after));
+    }
+}
+
+/// TV: a draw with the pixel program `id` (`crate::pipeline::tv_id`) and
+/// composite rank `rank` is about to be recorded on `list` into `target`.
+/// Right before the first draw into the composite's target after the
+/// composite (the interface's first), that target is copied as the picture
+/// before the HUD; with `LARP_HUDLESS_AT`, before the first draw so named.
+pub(crate) fn before_draw(list: &HostList, target: This, id: u32, rank: u8) {
+    if generated_each() == 0 || !hudless_on() {
+        return;
+    }
+    hud_list(target, id, rank);
+    if let Some(at) = hudless_at() {
+        let frame = crate::frame::current() + 1;
+        if HUD_AT_FRAME.load(Relaxed) == frame || id == 0 {
+            return;
+        }
+        let name = crate::tv_parpadeo::name(id);
+        if !name.to_ascii_lowercase().contains(at) {
+            return;
+        }
+        if HUD_AT_FRAME.swap(frame, Relaxed) == frame {
+            return;
+        }
+        HUDLESS_BEST.store(3, Relaxed);
+        copy_target(list, target, 3, &format!("before {name} (LARP_HUDLESS_AT)"));
+        return;
+    }
+    if rank != 0 {
+        return;
+    }
+    let armed = HUD_ARMED.load(Relaxed);
+    if armed == 0 || armed != target as usize {
+        return;
+    }
+    if HUD_ARMED.compare_exchange(armed, 0, Relaxed, Relaxed).is_err() {
+        return;
+    }
+    HUDLESS_BEST.store(3, Relaxed);
+    let name = crate::tv_parpadeo::name(id);
+    copy_target(list, target, 3, &format!("before {name} (first draw over the composite)"));
+}
+
+/// `target`'s first subresource copied on `list` as the picture before the
+/// HUD (`rank`: 3 before the interface, 2 late composite, 1 plain), told
+/// once with `at`.
+fn copy_target(list: &HostList, target: This, rank: u32, at: &str) {
     let Some(source) = crate::resource::host_copy(target) else { return };
     let (desc, _) = describe(&source.texture);
     if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 {
@@ -1048,13 +1192,14 @@ pub(crate) fn composite_drawn(list: &HostList, target: This, rank: u8) {
     }
     list.hold(Box::new(copy.clone()));
     let size = [desc.Width as u32, desc.Height];
-    if HUDLESS_COPIED.fetch_add(1, Relaxed) == 0 {
+    HUDLESS_COPIED.fetch_add(1, Relaxed);
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    if SAID.fetch_max(rank, Relaxed) < rank {
         tracing::info!(
             size = format_args!("{}x{}", size[0], size[1]),
             format = desc.Format.0,
-            shader = if rank == 2 { "PS_LateComposite" } else { "PS_Composite" },
-            "frame generation: the picture before the HUD is copied after the title's composite pass \
-             (LARP_HUDLESS=0: off)"
+            at,
+            "TV_HUD: la imagen sin HUD se copia {at} (LARP_HUDLESS=0: off; LARP_HUDLESS_AT=<nombre>: otro punto)"
         );
     }
     let key = list.id();
@@ -1087,6 +1232,9 @@ pub(crate) fn hudless_submitting(lists: &[This]) {
 /// The copy submitted since the last present, if it has `size` and
 /// `format` (said once where it does not).
 fn take_hudless(size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<HudlessCopy>> {
+    HUD_PRESENT_SIZE.store((u64::from(size[0]) << 32) | u64::from(size[1]), Relaxed);
+    // A frame's composite target is not carried into the next.
+    HUD_ARMED.store(0, Relaxed);
     let copy = held(&HUDLESS_SUBMITTED).take()?;
     if copy.size == size && (copy.format == format || hudless_convertible(copy.format, format)) {
         // Another format: converted to the presented one on our list

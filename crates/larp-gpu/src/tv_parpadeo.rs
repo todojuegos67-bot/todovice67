@@ -57,7 +57,7 @@ pub(crate) fn intern(name: Option<&str>) -> u32 {
     id
 }
 
-fn name(id: u32) -> String {
+pub(crate) fn name(id: u32) -> String {
     if id == 0 {
         return "?".to_owned();
     }
