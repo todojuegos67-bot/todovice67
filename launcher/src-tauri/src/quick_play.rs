@@ -177,6 +177,15 @@ fn act(app: &AppHandle, action: Action) {
 }
 
 pub fn forward(app: &AppHandle, play: bool, same_installation: bool) {
+    // TodoVice 67: abrir el lanzador otra vez lo saca siempre a la vista (tras un cierre del
+    // juego se quedaba minimizado u oculto y parecía que el exe no abría).
+    if !play {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }
     if play && !same_installation {
         act(app, Action::WrongInstallation);
         return;
