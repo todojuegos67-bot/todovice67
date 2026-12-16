@@ -10,9 +10,10 @@ void main(){
   vec2 uv = v*esc + des;                       // recorte tipo "cover", fijo
   vec4 m = texture2D(msk, uv);
   // Palmeras: balanceo suave con la brisa (más arriba, más se mueven).
-  float alto = clamp(1.0-uv.y*1.4, 0., 1.);
-  uv.x += (sin(t*1.25 + uv.y*9. + uv.x*5.)*0.0016 + sin(t*2.3 + uv.x*17.)*0.0006) * m.g * alto;
-  uv.y += cos(t*1.05 + uv.x*11.)*0.0007 * m.g * alto;
+  float alto = clamp(1.0-uv.y*1.2, 0.35, 1.);
+  float rafaga = 0.75 + 0.25*sin(t*0.37);        // la brisa sube y baja
+  uv.x += (sin(t*1.25 + uv.y*9. + uv.x*5.)*0.0042 + sin(t*2.3 + uv.x*17.)*0.0014) * m.g * alto * rafaga;
+  uv.y += cos(t*1.05 + uv.x*11.)*0.0016 * m.g * alto * rafaga;
   // Agua: ondulación del reflejo.
   uv.x += (sin(uv.y*820. - t*2.2)*0.0009 + sin(uv.y*210. + t*1.4)*0.0007) * m.r;
   uv.y += sin(uv.x*95. + t*1.6)*0.00035 * m.r;
