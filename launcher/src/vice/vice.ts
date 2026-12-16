@@ -33,17 +33,14 @@ const gruposGraf: GrupoGrafico[] = [
     numeros: { texture_detail: { ultra: 'full', high: 'full', medium: 'full', low: '1 level down' } } },
   { key: 'g_sombras', nombre: 'Sombras', calidades: ['directional_shadow_quality', 'local_shadow_quality', 'shadow_soft_shadows', 'shadow_grass_shadows', 'shadow_alpha_shadow_quality'] },
   { key: 'g_luz', nombre: 'Iluminación', calidades: ['lighting_quality', 'global_illumination_quality', 'volumetrics_lighting_quality', 'subsurface_scatter_quality'] },
-  { key: 'g_reflejos', nombre: 'Reflejos', calidades: ['reflection_quality', 'mirror_quality'],
-    numeros: { water_reflection_res_x: { ultra: '2048', high: '1024', medium: '512', low: '256' }, water_reflection_res_y: { ultra: '1024', high: '512', medium: '256', low: '128' },
-      ssro_sample_count: { ultra: '8', high: '4', medium: '2', low: '1' } } },
+  // Sin resoluciones de reflejos ni muestras: cambiar tamaños de búfer en marcha tiró el juego (crash 16/12 03:55).
+  { key: 'g_reflejos', nombre: 'Reflejos', calidades: ['reflection_quality', 'mirror_quality'] },
   { key: 'g_volumetricos', nombre: 'Niebla y volumétricos', calidades: ['volumetrics_quality', 'particle_quality'] },
   { key: 'g_agua', nombre: 'Agua', calidades: ['water_quality', 'water_lighting_quality', 'water_simulation_quality', 'water_surface_wave_sim_quality', 'water_tessellation_quality'] },
-  { key: 'g_vegetacion', nombre: 'Vegetación y detalle', calidades: ['tree_quality', 'tessellation', 'pom_quality', 'decal_quality', 'imposter_quality', 'fur_display_quality', 'hair_simulation_quality'],
-    numeros: { grass_lod: { ultra: '1.5', high: '1', medium: '0.75', low: '0.5' } } },
+  { key: 'g_vegetacion', nombre: 'Vegetación y detalle', calidades: ['tree_quality', 'tessellation', 'pom_quality', 'decal_quality', 'imposter_quality', 'fur_display_quality', 'hair_simulation_quality'] },
   { key: 'g_distancia', nombre: 'Distancia y población', calidades: [],
-    numeros: { draw_scale: { ultra: '100%', high: '90%', medium: '80%', low: '70%' }, lod_scale: { ultra: '1.5', high: '1', medium: '0.75', low: '0.5' },
-      crowd_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' }, traffic_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' },
-      vehicle_hd_count: { ultra: '8', high: '6', medium: '3', low: '1' } } },
+    numeros: { draw_scale: { ultra: '100%', high: '90%', medium: '80%', low: '70%' },
+      crowd_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' }, traffic_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' } } },
   { key: 'g_rt', nombre: 'Ray tracing', calidades: ['bvh_quality', 'rt_directional_shadows', 'rt_local_shadows'] },
 ]
 function gruposGraficos(): Fila[] { return gruposGraf.map(g => G(g.key, g.nombre)) }
@@ -163,8 +160,8 @@ type Preset = { id: string; nombre: string; consola: string; nivel: string; text
 const presets: Preset[] = [
   { id: 'ultra', nombre: 'Ultra', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '100%', densidad: '100%' },
   { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '90%', densidad: '85%' },
-  { id: 'medio', nombre: 'Medio', consola: 'series-s', nivel: 'medium', texturas: 'full', distancia: '80%', densidad: '70%' },
-  { id: 'bajo', nombre: 'Bajo', consola: 'series-s', nivel: 'low', texturas: '1 level down', distancia: '70%', densidad: '50%' },
+  { id: 'medio', nombre: 'Medio', consola: 'series-x', nivel: 'medium', texturas: 'full', distancia: '80%', densidad: '70%' },
+  { id: 'bajo', nombre: 'Bajo', consola: 'series-x', nivel: 'low', texturas: '1 level down', distancia: '70%', densidad: '50%' },
 ]
 
 const textos: Record<string, string> = {
@@ -774,6 +771,18 @@ async function iniciar(): Promise<void> {
     if (valor('depth_of_field') === 'default') c2.depth_of_field = 'off'
     if (Object.keys(c2).length) await guardarAjustes(c2).catch(() => {})
     try { localStorage.setItem('tv67.defectos2', '1') } catch { /* sesión */ }
+  }
+  // (3) Una vez: devuelve al valor del juego los ajustes que los grupos cambiaban en marcha y que
+  // tumbaron el juego (tamaños de reflejos, muestras, distancias), y el perfil a Series X.
+  let defectos3 = true
+  try { defectos3 = localStorage.getItem('tv67.defectos3') !== '1' } catch { /* sesión */ }
+  if (defectos3) {
+    const quitar: Values = {}
+    for (const k of ['water_reflection_res_x', 'water_reflection_res_y', 'ssro_sample_count', 'vehicle_hd_count', 'grass_lod', 'lod_scale'])
+      if (s.defs.has(k)) quitar[k] = 'default'
+    await guardarAjustes(quitar).catch(() => {})
+    if (s.config.launch.console !== 'series-x') { s.config.launch.console = 'series-x'; await guardarConfig().catch(() => {}) }
+    try { localStorage.setItem('tv67.defectos3', '1') } catch { /* sesión */ }
   }
   if (primeraVez) {
     const cambios: Values = {}
