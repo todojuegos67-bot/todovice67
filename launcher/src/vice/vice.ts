@@ -54,7 +54,7 @@ const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
   'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
-  'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Perfil base': 'Base profile',
+  'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Ultra (PC)': 'Ultra (PC)', 'Perfil base': 'Base profile',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
   'Alto': 'High', 'Ultra': 'Ultra', 'Predeterminado': 'Default', 'Límite de FPS': 'FPS limit', 'Sin límite': 'Unlimited', 'Sí': 'Yes', 'No': 'No',
   'Cerrar (F1 / Esc)': 'Close (F1 / Esc)', 'Se aplica al momento': 'Applies at once', 'Al reiniciar el juego': 'On next game start',
@@ -162,11 +162,13 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
 const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shadow_quality', 'lighting_quality',
   'reflection_quality', 'volumetrics_quality', 'water_quality', 'particle_quality'] as const
 type Preset = { id: string; nombre: string; consola: string; nivel: string; texturas: string; distancia: string; densidad: string }
+// Ultra (PC) = por encima de la Series X. Xbox Series X / S = todo como en la consola.
+// Si se toca cualquier grupo, el preset pasa a Personalizado.
 const presets: Preset[] = [
-  { id: 'ultra', nombre: 'Ultra', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '100%', densidad: '100%' },
-  { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '90%', densidad: '85%' },
-  { id: 'medio', nombre: 'Medio', consola: 'series-x', nivel: 'medium', texturas: 'full', distancia: '80%', densidad: '70%' },
-  { id: 'bajo', nombre: 'Bajo', consola: 'series-x', nivel: 'low', texturas: '1 level down', distancia: '70%', densidad: '50%' },
+  { id: 'ultra', nombre: 'Ultra (PC)', consola: '', nivel: 'ultra', texturas: 'full', distancia: '125%', densidad: '100%' },
+  { id: 'series-x', nombre: 'Xbox Series X', consola: 'series-x', nivel: 'default', texturas: 'full', distancia: '100%', densidad: '100%' },
+  { id: 'series-s', nombre: 'Xbox Series S', consola: 'series-s', nivel: 'default', texturas: 'full', distancia: '100%', densidad: '100%' },
+  { id: 'personalizado', nombre: 'Personalizado', consola: '', nivel: '', texturas: '', distancia: '', densidad: '' },
 ]
 
 const textos: Record<string, string> = {
@@ -224,7 +226,7 @@ function filaHtml(f: Fila): string {
   if (f.tipo === 'grupo') {
     const ops: [string, string][] = niveles.slice().reverse().map(n => [n, ingles ? n[0].toUpperCase() + n.slice(1) : texto(n)])
     const v = nivelDeGrupo(gruposGraf.find(g => g.key === f.key)!)
-    const lista: [string, string][] = v === 'default' ? [['default', ingles ? 'Default' : texto('default')], ...ops] : ops
+    const lista: [string, string][] = [['default', ingles ? 'Console (Xbox)' : 'Consola (Xbox)'], ...ops]
     return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}">${opcionesSelect(v, lista)}</select></label>`
   }
   const def = s.defs.get(f.key)
@@ -299,10 +301,9 @@ async function buscarJuego(): Promise<boolean> {
 
 function presetActual(): string {
   const ns = gruposGraf.map(nivelDeGrupo)
-  const iguales = presets.find(p => ns.every(n => n === p.nivel))
-  if (iguales) return iguales.id
-  try { const g = localStorage.getItem('tv67.preset'); if (g && presets.some(p => p.id === g)) return g } catch { /* sesión */ }
-  return presets.find(p => p.nivel === ns[0])?.id ?? 'alto'
+  if (ns.every(n => n === 'ultra')) return 'ultra'
+  if (ns.every(n => n === 'default')) return s.config.launch.console === 'series-s' ? 'series-s' : 'series-x'
+  return 'personalizado'
 }
 
 function pintarF1(): void {
@@ -632,6 +633,13 @@ function cambiosDeGrupo(g: GrupoGrafico, n: Nivel): Values {
   return cambios
 }
 // Nivel que tiene ahora un grupo: el de su primer ajuste de calidad (o de su primer número).
+// Todo el grupo como lo pone el juego en la consola elegida.
+function comoConsola(g: GrupoGrafico): Values {
+  const cambios: Values = {}
+  for (const k of [...g.calidades, ...Object.keys(g.numeros ?? {})]) cambios[k] = 'default'
+  return cambios
+}
+
 function nivelDeGrupo(g: GrupoGrafico): string {
   if (g.calidades.length) { const v = valor(g.calidades[0]); return niveles.includes(v as Nivel) ? v : 'default' }
   const [k, por] = Object.entries(g.numeros ?? {})[0] ?? []
@@ -642,10 +650,11 @@ function nivelDeGrupo(g: GrupoGrafico): string {
 
 function aplicarPreset(id: string): void {
   const p = presets.find(x => x.id === id)
-  if (!p) return
-  s.config.launch.console = p.consola
+  if (!p || !p.nivel) return
+  // Ultra va encima de la consola que haya elegida (Series X o S); los presets de consola la cambian.
+  if (p.consola) s.config.launch.console = p.consola
   const cambios: Values = { motion_blur: 'off', depth_of_field: 'off' }
-  for (const g of gruposGraf) Object.assign(cambios, cambiosDeGrupo(g, p.nivel as Nivel))
+  for (const g of gruposGraf) Object.assign(cambios, p.nivel === 'default' ? comoConsola(g) : cambiosDeGrupo(g, p.nivel as Nivel))
   try { localStorage.setItem('tv67.preset', p.id) } catch { /* sesión */ }
   void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Preset') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
     .catch(e => aviso(String(e), true))
@@ -655,8 +664,8 @@ function conectarFilas(): void {
   for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-grupo]')) {
     sel.onchange = () => {
       const g = gruposGraf.find(x => x.key === sel.dataset.grupo)
-      if (!g || !niveles.includes(sel.value as Nivel)) return
-      void guardarAjustes(cambiosDeGrupo(g, sel.value as Nivel))
+      if (!g || !(sel.value === 'default' || niveles.includes(sel.value as Nivel))) return
+      void guardarAjustes(sel.value === 'default' ? comoConsola(g) : cambiosDeGrupo(g, sel.value as Nivel))
         .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
         .catch(e => aviso(String(e), true))
     }
