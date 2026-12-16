@@ -525,11 +525,22 @@ impl AliasPolicy {
 
     fn current() -> &'static Self {
         static POLICY: std::sync::LazyLock<AliasPolicy> = std::sync::LazyLock::new(|| {
-            AliasPolicy::new(
+            let mut policy = AliasPolicy::new(
                 std::env::var("LARP_ALIAS_OWN").ok().as_deref(),
                 std::env::var("LARP_ALIAS_WHOLE").ok().as_deref(),
                 std::env::var("LARP_ALIAS_SHARE_MIN").ok().as_deref(),
-            )
+            );
+            // TodoVice (`LARP_TV_ALIAS=1`, TV_PARPADEO "leido_antes_de_escrito"):
+            // the textures the title reads before writing in some frames
+            // (cached shadow cascades 2048x8192 R16, 2560x1440 R10G10B10A2,
+            // 1712x960 RGBA8, 320x180 R16F, 64x64 R32F) keep content across
+            // frames; a partial page overlap on the host's opaque layouts
+            // overwrites it (#215) -> shadows/textures flicker. Own memory
+            // for those formats, automatic (dropped if no heap fits).
+            if policy.automatic && crate::tv_parpadeo::tv_alias() {
+                policy.own.extend_from_slice(&crate::tv_parpadeo::KEEP_FORMATS);
+            }
+            policy
         });
         &POLICY
     }

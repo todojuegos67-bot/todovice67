@@ -215,6 +215,32 @@ static STALE_FRAMES: AtomicU64 = AtomicU64::new(0);
 static STALE_READS: AtomicU64 = AtomicU64::new(0);
 static STALE_TEXT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static STALE_NOTED: AtomicU64 = AtomicU64::new(0);
+/// De las texturas leídas primero anotadas, cuántas están en el alias pool.
+static STALE_POOLED: AtomicU64 = AtomicU64::new(0);
+
+/// Formatos DXGI de las texturas que el título lee antes de escribir
+/// (log de 130eabc): con `LARP_TV_ALIAS=1` van con memoria propia
+/// (`crate::poolheap` `AliasPolicy`). 53 R16_TYPELESS (cascadas de sombra),
+/// 24 R10G10B10A2_TYPELESS, 28 R8G8B8A8_UNORM, 54 R16_FLOAT, 41 R32_FLOAT.
+pub(crate) const KEEP_FORMATS: [i32; 5] = [53, 24, 28, 54, 41];
+
+/// `LARP_TV_ALIAS=1`.
+pub(crate) fn tv_alias() -> bool {
+    std::env::var("LARP_TV_ALIAS").as_deref() == Ok("1")
+}
+
+/// Texturas del host colocadas en el alias pool (puntero COM).
+static POOLED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+pub(crate) fn pooled(t: &windows::Win32::Graphics::Direct3D12::ID3D12Resource) {
+    use windows::core::Interface;
+    POOLED.lock().unwrap_or_else(|e| e.into_inner()).push(t.as_raw() as usize);
+}
+
+fn is_pooled(t: &windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> bool {
+    use windows::core::Interface;
+    POOLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&(t.as_raw() as usize))
+}
 
 /// Uso de una textura del título por una lista (`HostList::uses`, antes
 /// de lo demás). `wanted`: estado legado pedido.
@@ -244,7 +270,11 @@ pub(crate) fn texture_use(copy: &crate::resource::HostTexture, wanted: u32) {
         if STALE_NOTED.fetch_add(1, Relaxed) < 3 {
             // SAFETY: una textura viva del host.
             let d = unsafe { copy.texture.GetDesc() };
-            let text = format!("{}x{} f{} (escrita primero {writes} fot, leida primero {reads})", d.Width, d.Height, d.Format.0);
+            let pool = if is_pooled(&copy.texture) { " pool" } else { "" };
+            let text = format!("{}x{} f{}{pool} (escrita primero {writes} fot, leida primero {reads})", d.Width, d.Height, d.Format.0);
+            if !pool.is_empty() {
+                STALE_POOLED.fetch_add(1, Relaxed);
+            }
             STALE_TEXT.lock().unwrap_or_else(|e| e.into_inner()).push(text);
         }
     }
@@ -316,15 +346,18 @@ pub(crate) fn second() {
     let stale_frames = STALE_FRAMES.swap(0, Relaxed);
     let stale_reads = STALE_READS.swap(0, Relaxed);
     STALE_NOTED.store(0, Relaxed);
+    let stale_pooled = STALE_POOLED.swap(0, Relaxed);
     let stale_text = std::mem::take(&mut *STALE_TEXT.lock().unwrap_or_else(|e| e.into_inner()));
     tracing::info!(
         "TV_PARPADEO: {frames} fot | 1 esperas_no_cumplidas={unmet} (total {}) {:?} | 2 saltados={skip_total} ({:.2}/fot, max/fot {skip_max}){reasons} top={top:?} | \
-         3 sombras/fot media={:.1} min={} max={max} cambios>20%={jumps} | 4 leido_antes_de_escrito: fot={stale_frames} lecturas={stale_reads} {:?}",
+         3 sombras/fot media={:.1} min={} max={max} cambios>20%={jumps} | 4 leido_antes_de_escrito: fot={stale_frames} lecturas={stale_reads} {:?} en_alias_pool={stale_pooled} (TV_ALIAS={}, formatos aparte {:?})",
         UNMET_TOTAL.load(Relaxed),
         unmet_text,
         skip_total as f64 / frames as f64,
         sum as f64 / frames as f64,
         if min == u64::MAX { 0 } else { min },
         stale_text,
+        u8::from(tv_alias()),
+        if tv_alias() { &KEEP_FORMATS[..] } else { &[][..] },
     );
 }

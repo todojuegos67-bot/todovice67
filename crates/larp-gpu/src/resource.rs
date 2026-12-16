@@ -2503,6 +2503,8 @@ fn host_texture(
             // (One placed in the alias pool's heap is counted with the heap.)
             if !pooled.get() {
                 crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &t);
+            } else {
+                crate::tv_parpadeo::pooled(&t);
             }
             name(&t, !casts.is_empty());
             crate::host::note_texture(what, &t);
