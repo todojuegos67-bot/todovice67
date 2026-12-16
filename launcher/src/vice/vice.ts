@@ -244,9 +244,9 @@ function filaHtml(f: Fila): string {
     const v = nivelDeGrupo(gruposGraf.find(g => g.key === f.key)!)
     // En PC solo niveles de PC; la opción de consola solo se ve (bloqueada) en los perfiles Xbox.
     if (!esPc()) {
-      // Perfil Xbox: cada grupo dice solo la consola, sin niveles.
+      // Perfil Xbox: empieza en el valor de la consola y se puede cambiar a cualquier nivel.
       const xbox = presetActual() === 'series-s' ? 'Xbox Series S' : 'Xbox Series X'
-      return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}" disabled>${opcionesSelect('default', [['default', xbox]])}</select></label>`
+      return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}">${opcionesSelect(v, [['default', xbox], ...ops])}</select></label>`
     }
     const lista: [string, string][] = ops
     return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}" ${esPc() ? '' : 'disabled title="Solo en el perfil PC"'}>${opcionesSelect(v, lista)}</select></label>`
@@ -271,7 +271,7 @@ function filaHtml(f: Fila): string {
   }
   const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles && c !== 'fsr' ? c : texto(c)] as [string, string])]
   return `<label class="tv-fila" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
-    <select data-ajuste="${f.key}" ${DETALLE_PC.has(f.key) && !LIBRES_XBOX.has(f.key) && !esPc() ? 'disabled title="Solo en el perfil PC"' : ''}>${opcionesSelect(valor(f.key), ops)}</select></label>`
+    <select data-ajuste="${f.key}">${opcionesSelect(valor(f.key), ops)}</select></label>`
 }
 
 function tecladoHtml(): string {
@@ -323,8 +323,18 @@ async function buscarJuego(): Promise<boolean> {
 
 // El perfil sale de los propios ajustes (igual en el lanzador y en F1, sin nada guardado aparte):
 // todo en valores de consola = Xbox (Series X o S según la consola); cualquier otra cosa = PC.
+// Perfil elegido por el jugador (se guarda): con Xbox los grupos empiezan en los valores de
+// consola pero se pueden tocar sin que el perfil pase a PC.
+function perfilGuardado(): string | null {
+  try { return localStorage.getItem('tv67.perfil') } catch { return null }
+}
+function guardarPerfil(id: string): void {
+  try { localStorage.setItem('tv67.perfil', id) } catch { /* sin almacenamiento: se deduce */ }
+}
 function presetActual(): string {
-  const consola = gruposGraf.every(g => nivelDeGrupo(g) === 'default')
+  const g = perfilGuardado()
+  if (g === 'pc' || g === 'series-x' || g === 'series-s') return g
+  const consola = gruposGraf.every(gr => nivelDeGrupo(gr) === 'default')
   if (!consola) return 'pc'
   return s.config.launch.console === 'series-s' ? 'series-s' : 'series-x'
 }
@@ -729,6 +739,7 @@ function aplicarPreset(id: string): void {
   if (!p || !p.nivel) return
   // Ultra va encima de la consola que haya elegida (Series X o S); los presets de consola la cambian.
   if (p.consola) s.config.launch.console = p.consola
+  guardarPerfil(p.id)
   const cambios: Values = { motion_blur: 'off', depth_of_field: 'off' }
   for (const g of gruposGraf) Object.assign(cambios, p.nivel === 'default' ? comoConsola(g) : cambiosDeGrupo(g, p.nivel as Nivel))
   void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Perfil base') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
