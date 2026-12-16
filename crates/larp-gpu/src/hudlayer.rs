@@ -427,9 +427,10 @@ pub(crate) fn note(frame: Frame) {
         pass.want_copy.store(true, Ordering::Relaxed);
     }
     tracing::info!(
-        "TV_HUD: 10 s | con_capa={with} sin_copia_sin_HUD={no_copy} sin_capa={no_layer} gen_saltada={} | {coverage} \
+        "TV_HUD: 10 s | con_capa={with} sin_copia_sin_HUD={no_copy} sin_capa={no_layer} gen_saltada={} | {} | {coverage} \
          (capa ~100%: no coincide el color, tapa todo; ~0%: capa vacia)",
-        no_copy + no_layer
+        no_copy + no_layer,
+        crate::dlssfg::hud_points_text()
     );
 }
 
