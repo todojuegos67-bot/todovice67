@@ -42,15 +42,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $sdk '.git'))) {
     if ($LASTEXITCODE) { throw 'git sparse-checkout fallo' }
 }
 git -C $sdk fetch --filter=blob:none origin $commit
+# Los archivos tal cual estan en GitHub (sin pasar a CRLF): asi el parche de frame generation entra.
+git -C $sdk config core.autocrlf false
 git -C $sdk checkout -f $commit
 if ($LASTEXITCODE) { throw "git checkout $commit fallo" }
+git -C $sdk checkout -f $commit -- .
 git -C $sdk clean -fdx -q
 
 $fx = Join-Path $sdk 'Kits\FidelityFX'
 
 # --- Patch: AMD frame generation x2/x3/x4 (the Demon's Souls port's multi frame generation) ---
 $mfgPatch = Join-Path $PSScriptRoot 'fsr-mfg.patch'
-git -C $sdk apply --whitespace=nowarn $mfgPatch
+git -C $sdk apply --ignore-whitespace --whitespace=nowarn $mfgPatch
 if ($LASTEXITCODE) { throw 'parche de frame generation x4 (fsr-mfg.patch) no se pudo aplicar' }
 $fsr4 = Join-Path $fx 'upscalers\fsr4'
 
