@@ -538,13 +538,21 @@ function leerMetricas(texto: string): boolean {
   // La versión de FSR que corre de verdad (3.1 oficial, o 4.0 con nuestra compilación).
   const fv = /FSR: the title's upscaler context made .*?runs="(\d+\.\d+)/.exec(texto)
   if (fv) { m.fsrVersion = fv[1]; if (m.reescalador.startsWith('FSR')) m.reescalador = 'FSR ' + fv[1]; cambio = true }
+  // FSR elegido pero el runtime de AMD no lo carga: que se vea en F8, no un hueco.
+  if (/FidelityFX runtime offers no upscaler/.test(texto)) { m.fallo = 'FSR (no carga)'; cambio = true }
   return cambio
 }
 
+const modosAjuste: Record<string, string> = { native: 'Nativa (AA)', dlaa: 'DLAA', ultra_quality: 'Ultra calidad', quality: 'Calidad', balanced: 'Equilibrado', performance: 'Rendimiento', ultra_performance: 'Ultra rendimiento' }
 function estadoMetricas(): EstadoJuego {
   const fg = valor('frame_generation')
   const gen = valor('frame_generator')
   s.metricas.fg = fg !== 'default' && fg !== 'off' ? `${gen === 'fsr' ? 'AMD FSR' : gen === 'xess' ? 'Intel XeSS' : 'DLSS'} ${fg}` : ''
+  // Lo que se pidió en los ajustes, mientras el log no diga lo que corre de verdad.
+  const up = valor('upscaler'); const md = valor('upscaler_mode')
+  if (!s.metricas.reescalador) s.metricas.reescalador = s.metricas.fallo || (up === 'dlss' ? 'DLSS' : up === 'fsr' ? 'FSR' : up === 'xess' ? 'XeSS' : '')
+  if (!s.metricas.modo && md && md !== 'default') s.metricas.modo = modosAjuste[md] ?? md
+  if (!s.metricas.salida && s.config.launch.resolution) s.metricas.salida = String(s.config.launch.resolution)
   s.metricas.perfil = s.config.launch.console === 'series-x' ? 'Perfil Series X' : 'Perfil Series S'
   return s.metricas
 }

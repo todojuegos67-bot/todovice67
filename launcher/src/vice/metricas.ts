@@ -6,7 +6,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 type Gpu = { uso: number; temperatura: number; relojMhz: number; vramUsadaMb: number; vramTotalMb: number }
 type Muestra = { cpu: number; ramUsadaGb: number; ramTotalGb: number; commitUsadoGb: number; commitTotalGb: number; gpu: Gpu | null }
 export type EstadoJuego = {
-  fps: number; ms: number; render: string; salida: string; reescalador: string; modo: string; modelo: string; fg: string; perfil: string; generados?: number; picos?: number; muestra?: number; fsrVersion?: string
+  fps: number; ms: number; render: string; salida: string; reescalador: string; modo: string; modelo: string; fg: string; perfil: string; generados?: number; picos?: number; muestra?: number; fsrVersion?: string; fallo?: string
 }
 
 const verde = '#32cd32', rojo = '#ff0000', azul = '#00bfff', naranja = '#ffa500', blanco = '#ffffff', caqui = '#f0e68c', oro = '#ffd700'
@@ -34,13 +34,14 @@ function pintar(): void {
     filas.push(['Commit', `${muestra.commitUsadoGb.toFixed(1)} / ${muestra.commitTotalGb.toFixed(0)} GB`, c > .9 ? rojo : uso(muestra.commitUsadoGb, muestra.commitTotalGb)])
   }
   if (juego?.ms) filas.push(['Frame', `${juego.ms.toFixed(1)} ms`, naranja])
-  if (juego?.reescalador) {
-    const col = juego.reescalador === 'DLSS' ? verde : juego.reescalador.startsWith('FSR') ? rojo : juego.reescalador === 'XeSS' ? azul : naranja
-    filas.push(['Escala', juego.modo ? `${juego.reescalador} · ${juego.modo}` : juego.reescalador, col])
-    if (juego.render) {
-      filas.push(['Interna', juego.render, col])
-      filas.push(['Final', juego.salida || '—', col])
-    }
+  if (juego) {
+    // Siempre las cuatro filas, aunque el reescalador no haya arrancado: así se ve qué pasa.
+    const r = juego.reescalador || 'Apagado'
+    const col = r.startsWith('DLSS') ? verde : r.startsWith('FSR') ? rojo : r.startsWith('XeSS') ? azul : naranja
+    filas.push(['Resolución', juego.render || juego.salida || '—', col])
+    filas.push(['Reescalado', r, col])
+    filas.push(['Calidad', juego.modo || '—', col])
+    filas.push(['Res. final', juego.salida || '—', col])
     if (juego.modelo) filas.push(['Modelo', juego.modelo, col])
   }
   const gen = juego?.generados ?? 0
