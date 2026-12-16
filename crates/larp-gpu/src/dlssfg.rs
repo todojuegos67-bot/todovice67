@@ -2666,8 +2666,18 @@ fn pacer() {
             None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
             Some(at) => {
                 let now = Instant::now();
-                if at > now {
-                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
+                if at > now + Duration::from_micros(1500) {
+                    // Sleep until 1 ms before (the system's timers are only
+                    // that precise)...
+                    WAITING.wait_timeout(presenting, at - now - Duration::from_millis(1)).unwrap_or_else(|e| e.into_inner()).0
+                } else if at > now {
+                    // ...and the last stretch spinning, lock released, so each
+                    // picture goes out at its time to the tenth of a millisecond.
+                    drop(presenting);
+                    while Instant::now() < at {
+                        std::hint::spin_loop();
+                    }
+                    held(&PRESENTING)
                 } else {
                     if let Some(p) = presenting.as_mut()
                         && let Some((_, shown)) = p.waiting.pop_front()
