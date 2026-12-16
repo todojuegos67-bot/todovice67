@@ -11,6 +11,7 @@ import type { EstadoJuego } from './metricas'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as abrirDialogo } from '@tauri-apps/plugin-dialog'
 import { ShaderStats } from '../shaderStats'
+import { DESCRIPCIONES } from './descripciones'
 import type { UpdateInfo, UpdateProgress, Bindings, BindingsPayload, Bootstrap, Config, Definition, Hardware, ProcessStatus, Values } from '../types'
 
 type Fila =
@@ -234,7 +235,7 @@ function filaHtml(f: Fila): string {
   // lanzador, no en settings.ini (allí se rechazan y volvían a "Predeterminado").
   if (def.launchOnly && f.key in (s.config.launch as unknown as Record<string, unknown>)) {
     const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, c] as [string, string])]
-    return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
+    return `<label class="tv-fila" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
       <select data-lanz="${f.key}">${opcionesSelect(lanzamiento(f.key) || 'default', ops)}</select></label>`
   }
   if (f.key === 'upscaler_sharpening') {
@@ -242,12 +243,12 @@ function filaHtml(f: Fila): string {
     const ops = def.choices
     const v = valor(f.key), i = Math.max(0, ops.indexOf(v === 'default' ? '0.3' : v))
     const txt = (o: string) => o === 'off' ? (ingles ? 'Off' : 'Sin nitidez') : Math.round(Number(o) * 100) + ' %'
-    return `<label class="tv-fila tv-deslizador" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
+    return `<label class="tv-fila tv-deslizador" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
       <span class="tv-desl"><input type="range" data-ajuste-rango="${f.key}" min="0" max="${ops.length - 1}" step="1" value="${i}" data-ops="${esc(ops.join('|'))}">
       <b class="tv-desl-v">${txt(ops[i])}</b></span></label>`
   }
   const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles && c !== 'fsr' ? c : texto(c)] as [string, string])]
-  return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
+  return `<label class="tv-fila" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
     <select data-ajuste="${f.key}">${opcionesSelect(valor(f.key), ops)}</select></label>`
 }
 
