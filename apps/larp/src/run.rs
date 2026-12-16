@@ -277,6 +277,8 @@ pub fn run(
     larp_hle::modules::d3d12x::stacks_at_stall(larp_loader::dump_stacks);
     #[cfg(feature = "diagnostics")]
     diagnostics();
+    // TodoVice 67: el perfilador también en las versiones normales (PERFIL.on).
+    larp_loader::perfil_si_se_pide();
     // Before any hook: it aims the title's instructions at moved arrays, and a detour's copy of some would not follow.
     crate::subrender::recording_threads(&hash, image.base());
     bvh_builder(&image, &hash)?;
@@ -500,7 +502,6 @@ fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
 #[cfg(feature = "diagnostics")]
 fn diagnostics() {
     larp_loader::dump_stacks_on_schedule();
-    larp_loader::perfil_si_se_pide();
     larp_hle::modules::audio::timing_probe();
 }
 
