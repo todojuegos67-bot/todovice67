@@ -55,7 +55,7 @@ function gruposGraficos(): Fila[] { return gruposGraf.map(g => G(g.key, g.nombre
 const modoF1 = location.hash === '#f1'
 const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
-  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'Trucos': 'Cheats', 'Invencible': 'Invincible', 'Dinero +1.000.000': 'Money +1,000,000', 'Todas las armas': 'All weapons', 'Vehículo delante': 'Vehicle in front', 'Crear': 'Spawn', 'Dar': 'Give', 'En pruebas: los trucos aún no actúan en el juego.': 'Testing: cheats do not affect the game yet.', 'Truco enviado: ': 'Cheat sent: ', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
+  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'Trucos': 'Cheats', 'Invencible': 'Invincible', 'Dinero +250.000': 'Money +250,000', 'Trucos con ViceMenu (F4 abre su menú completo).': 'Cheats via ViceMenu (F4 opens its full menu).', 'Todas las armas': 'All weapons', 'Vehículo delante': 'Vehicle in front', 'Crear': 'Spawn', 'Dar': 'Give', 'En pruebas: los trucos aún no actúan en el juego.': 'Testing: cheats do not affect the game yet.', 'Truco enviado: ': 'Cheat sent: ', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
   'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Ultra (PC)': 'Ultra (PC)', 'Perfil base': 'Base profile', 'Calidad PC': 'PC quality',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
@@ -382,14 +382,14 @@ function pintarF1(): void {
 
 // ---- Trucos (F1): el lanzador escribe órdenes en %TEMP%\\TodoVice67-trucos.txt y el núcleo las lee.
 // En pruebas: aún no están conectadas a las funciones del juego (falta localizarlas con Ghidra).
-const vehiculosTruco: [string, string][] = [['adder', 'Adder'], ['zentorno', 'Zentorno'], ['infernus', 'Infernus'], ['banshee', 'Banshee'], ['sultan', 'Sultan']]
+const vehiculosTruco: [string, string][] = [['emerus', 'Emerus'], ['thrax', 'Thrax'], ['zorrusso', 'Zorrusso'], ['banshee', 'Banshee'], ['carbonizzare', 'Carbonizzare'], ['comet7', 'Comet'], ['furia', 'Furia'], ['tempesta', 'Tempesta'], ['dominator', 'Dominator'], ['carbonrs', 'Carbon RS (moto)']]
 let trucoInvencible = '0'
-let trucoVehiculo = 'adder'
+let trucoVehiculo = 'emerus'
 function trucosHtml(): string {
   return `<details class="tv-grupo tv-trucos" open><summary>${trad('Trucos')}</summary>
-    <div class="tv-f1-pie">${trad('En pruebas: los trucos aún no actúan en el juego.')}</div>
+    <div class="tv-f1-pie">${trad('Trucos con ViceMenu (F4 abre su menú completo).')}</div>
     <label class="tv-fila"><span>${trad('Invencible')}</span><select id="tv-t-invencible">${opcionesSelect(trucoInvencible, [['0', trad('No')], ['1', trad('Sí')]])}</select></label>
-    <div class="tv-fila"><span>${trad('Dinero +1.000.000')}</span><button data-truco="dinero=1000000">${trad('Dar')}</button></div>
+    <div class="tv-fila"><span>${trad('Dinero +250.000')}</span><button data-truco="dinero=250000">${trad('Dar')}</button></div>
     <div class="tv-fila"><span>${trad('Todas las armas')}</span><button data-truco="armas=todas">${trad('Dar')}</button></div>
     <label class="tv-fila"><span>${trad('Vehículo delante')}</span><select id="tv-t-vehiculo">${opcionesSelect(trucoVehiculo, vehiculosTruco)}</select></label>
     <div class="tv-fila"><span></span><button id="tv-t-crear">${trad('Crear')}</button></div>

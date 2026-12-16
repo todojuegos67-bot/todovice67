@@ -339,10 +339,42 @@ pub fn enviar_truco(cmd: String) -> Result<(), String> {
     if linea.is_empty() {
         return Err("orden vacía".into());
     }
-    let ruta = std::env::temp_dir().join("TodoVice67-trucos.txt");
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&ruta).map_err(|e| e.to_string())?;
+    // Dinero y armas: atajos de ViceMenu (F14/F15, puestos por INSTALAR-TRUCOS en ViceMenu.ini).
+    if linea.starts_with("armas") {
+        return pulsar_tecla(0x7D); // F14 = Give every weapon
+    }
+    if linea.starts_with("dinero") {
+        return pulsar_tecla(0x7E); // F15 = Add cash (story cheat)
+    }
+    // Invencible y vehículo: el mod Lua `todovice` de ViceMenu lee mods\scripts\todovice\orden.txt.
+    let dir = std::env::current_exe().map_err(|e| e.to_string())?
+        .parent().ok_or("sin carpeta")?.join("mods").join("scripts").join("todovice");
+    if !dir.join("main.lua").exists() {
+        return Err("Faltan los trucos: ejecuta CMD\\INSTALAR-TRUCOS.cmd".into());
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("orden.txt")).map_err(|e| e.to_string())?;
     writeln!(f, "{linea}").map_err(|e| e.to_string())
 }
+
+#[cfg(windows)]
+fn pulsar_tecla(vk: u16) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let tecla = |arriba: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: if arriba { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, time: 0, dwExtraInfo: 0 } },
+    };
+    let abajo = [tecla(false)];
+    let suelta = [tecla(true)];
+    // SAFETY: entradas de teclado bien formadas.
+    unsafe {
+        if SendInput(&abajo, std::mem::size_of::<INPUT>() as i32) != 1 { return Err("SendInput falló".into()); }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        SendInput(&suelta, std::mem::size_of::<INPUT>() as i32);
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+fn pulsar_tecla(_vk: u16) -> Result<(), String> { Err("solo Windows".into()) }
 
 static FORZADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
