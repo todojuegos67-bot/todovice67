@@ -3333,10 +3333,16 @@ mod backbuffer_budget_tests {
 /// corta (pausas y ceder el procesador) para volver a preguntar antes; si
 /// la espera dura más de unos ms, vuelve a la llamada original para no
 /// quemar un núcleo.
+///
+/// Medida (`TV_ESPERAS: sleep1`, cada 10 s, también en release): con el
+/// interruptor apagado la llamada se redirige igual, pero solo para llamar
+/// a la original con su argumento y medir cuánto dura de verdad (dos
+/// lecturas del reloj por llamada; nada más cambia). `LARP_TV_POLLWAIT_MEDIR=0`
+/// no instala nada con el interruptor apagado.
 pub mod poll_wait {
     use std::cell::Cell;
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
     const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
@@ -3355,13 +3361,24 @@ pub mod poll_wait {
     /// Entre dos llamadas de la misma espera pasa mucho menos que esto.
     const EPISODE_GAP: Duration = Duration::from_millis(2);
     const SPINS: u32 = 64;
+    const EVERY_MS: u64 = 10_000;
 
     type Original = unsafe extern "system" fn(u32) -> u64;
     static ORIGINAL: OnceLock<Original> = OnceLock::new();
     static START: OnceLock<Instant> = OnceLock::new();
+    /// El interruptor (`LARP_TV_POLLWAIT=1`), leído una vez al instalar.
+    static ON: AtomicBool = AtomicBool::new(false);
     static POLLS: AtomicU64 = AtomicU64::new(0);
     static FAST: AtomicU64 = AtomicU64::new(0);
     static SLOW: AtomicU64 = AtomicU64::new(0);
+    /// Microsegundos dentro de la llamada original (Sleep de verdad).
+    static SLEEP_N: AtomicU64 = AtomicU64::new(0);
+    static SLEEP_US: AtomicU64 = AtomicU64::new(0);
+    static SLEEP_MAX_US: AtomicU64 = AtomicU64::new(0);
+    /// Microsegundos del camino corto (pausas + ceder), con el interruptor.
+    static FAST_US: AtomicU64 = AtomicU64::new(0);
+    /// La última media medida del Sleep (µs), para estimar el ahorro.
+    static SLEEP_MEAN_US: AtomicU64 = AtomicU64::new(0);
     static LAST_LOG_MS: AtomicU64 = AtomicU64::new(0);
 
     thread_local! {
@@ -3372,8 +3389,13 @@ pub mod poll_wait {
         std::env::var("LARP_TV_POLLWAIT").is_ok_and(|s| matches!(s.trim(), "1" | "on" | "true"))
     }
 
+    fn measure() -> bool {
+        !std::env::var("LARP_TV_POLLWAIT_MEDIR").is_ok_and(|s| s.trim() == "0")
+    }
+
     pub fn install(hash: &str, base: usize) {
-        if !enabled() {
+        let on = enabled();
+        if !on && !measure() {
             return;
         }
         if !BUILD.eq_ignore_ascii_case(hash) {
@@ -3395,18 +3417,37 @@ pub mod poll_wait {
         if ORIGINAL.set(original).is_err() {
             return;
         }
+        ON.store(on, Ordering::Relaxed);
         START.get_or_init(Instant::now);
         // SAFETY: el cargador vuelve a comprobar la llamada; solo se
         // redirige esta llamada, el resto de +0x92eca0 sigue igual.
         match unsafe { larp_loader::call_site(base + CALL, &CALL_BYTES, wait as *const () as usize) } {
-            Ok(()) => tracing::info!("hook: installed poll wait (+0x23cf724, espera corta en vez de Sleep 1 ms)"),
+            Ok(()) if on => tracing::info!("hook: installed poll wait (+0x23cf724, espera corta en vez de Sleep 1 ms)"),
+            Ok(()) => tracing::info!("hook: poll wait solo mide (+0x23cf724 llama al Sleep 1 ms original y lo cronometra)"),
             Err(error) => tracing::warn!(%error, "hook: poll wait no instalado"),
         }
+    }
+
+    /// La llamada original, cronometrada.
+    fn timed_original(ms: u32) -> u64 {
+        let original = *ORIGINAL.get().expect("instalado antes de la llamada");
+        let t0 = Instant::now();
+        // SAFETY: la función del título con su argumento original.
+        let r = unsafe { original(ms) };
+        let us = t0.elapsed().as_micros() as u64;
+        SLEEP_N.fetch_add(1, Ordering::Relaxed);
+        SLEEP_US.fetch_add(us, Ordering::Relaxed);
+        SLEEP_MAX_US.fetch_max(us, Ordering::Relaxed);
+        r
     }
 
     unsafe extern "system" fn wait(ms: u32) -> u64 {
         let now = Instant::now();
         POLLS.fetch_add(1, Ordering::Relaxed);
+        log_counters(now);
+        if !ON.load(Ordering::Relaxed) {
+            return timed_original(ms);
+        }
         let start = EPISODE.with(|e| {
             let start = match e.get() {
                 Some((start, last)) if now.duration_since(last) < EPISODE_GAP => start,
@@ -3415,18 +3456,16 @@ pub mod poll_wait {
             e.set(Some((start, now)));
             start
         });
-        log_counters(now);
         if now.duration_since(start) > BUSY_LIMIT {
             SLOW.fetch_add(1, Ordering::Relaxed);
-            let original = *ORIGINAL.get().expect("instalado antes de la llamada");
-            // SAFETY: la función del título con su argumento original.
-            return unsafe { original(ms) };
+            return timed_original(ms);
         }
         FAST.fetch_add(1, Ordering::Relaxed);
         for _ in 0..SPINS {
             std::hint::spin_loop();
         }
         std::thread::yield_now();
+        FAST_US.fetch_add(now.elapsed().as_micros() as u64, Ordering::Relaxed);
         0
     }
 
@@ -3434,16 +3473,46 @@ pub mod poll_wait {
         let Some(start) = START.get() else { return };
         let ms = now.duration_since(*start).as_millis() as u64;
         let last = LAST_LOG_MS.load(Ordering::Relaxed);
-        if ms.saturating_sub(last) < 10_000
+        if ms.saturating_sub(last) < EVERY_MS
             || LAST_LOG_MS.compare_exchange(last, ms, Ordering::Relaxed, Ordering::Relaxed).is_err()
         {
             return;
         }
+        let secs = (ms - last).max(1) as f64 / 1000.0;
+        let polls = POLLS.swap(0, Ordering::Relaxed);
+        let fast = FAST.swap(0, Ordering::Relaxed);
+        let slow = SLOW.swap(0, Ordering::Relaxed);
+        let n = SLEEP_N.swap(0, Ordering::Relaxed);
+        let us = SLEEP_US.swap(0, Ordering::Relaxed);
+        let max_us = SLEEP_MAX_US.swap(0, Ordering::Relaxed);
+        let fast_us = FAST_US.swap(0, Ordering::Relaxed);
+        if n > 0 {
+            SLEEP_MEAN_US.store(us / n, Ordering::Relaxed);
+        }
+        let mean_ms = if n > 0 { us as f64 / n as f64 / 1000.0 } else { 0.0 };
+        if !ON.load(Ordering::Relaxed) {
+            tracing::info!(
+                "TV_ESPERAS: sleep1 n={n} media={mean_ms:.3} ms max={:.2} ms total={:.1} ms/s ({:.0} llamadas/s) | pollwait=off (solo mide)",
+                max_us as f64 / 1000.0,
+                us as f64 / 1000.0 / secs,
+                polls as f64 / secs,
+            );
+            return;
+        }
+        // Ahorro estimado: cada llamada corta habría dormido lo que dura de
+        // media un Sleep (el medido en las lentas; 1 ms si aún no hay).
+        let sleep_mean_ms = match SLEEP_MEAN_US.load(Ordering::Relaxed) {
+            0 => 1.0,
+            m => m as f64 / 1000.0,
+        };
+        let fast_ms = fast_us as f64 / 1000.0;
+        let saved = (fast as f64 * sleep_mean_ms - fast_ms).max(0.0) / secs;
         tracing::info!(
-            polls = POLLS.load(Ordering::Relaxed),
-            fast = FAST.load(Ordering::Relaxed),
-            slow = SLOW.load(Ordering::Relaxed),
-            "hook: poll wait counters"
+            "TV_ESPERAS: sleep1 n={n} media={mean_ms:.3} ms max={:.2} ms total={:.1} ms/s | pollwait=on llamadas={polls} rapidas={fast} \
+             ({:.3} ms de media) fallbacks_sleep={slow} ahorro_est={saved:.1} ms/s (con sleep medio {sleep_mean_ms:.3} ms)",
+            max_us as f64 / 1000.0,
+            us as f64 / 1000.0 / secs,
+            if fast > 0 { fast_ms / fast as f64 } else { 0.0 },
         );
     }
 }

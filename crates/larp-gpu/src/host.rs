@@ -7383,8 +7383,15 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     let zone = crate::submitzones::within(crate::submitzones::Kind::Landings);
     let waiting = std::time::Instant::now();
     let noted = crate::stall::doing(crate::stall::Doing::LineWait, why as u64);
+    // TV_ESPERAS: con un fence apuntado (`settle_for_fence`), cuándo llegó
+    // al valor pedido (solo se mira; la espera no cambia).
+    let fence = if why == WHY_FENCE { crate::tv_esperas::fence_reached() } else { None };
+    let mut met_after: Option<u64> = (fence == Some(true)).then_some(0);
     while !done(&line) {
         line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
+        if fence.is_some() && met_after.is_none() && crate::tv_esperas::fence_reached() == Some(true) && !done(&line) {
+            met_after = Some(waiting.elapsed().as_micros() as u64);
+        }
     }
     drop(noted);
     drop(line);
@@ -7394,6 +7401,10 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     let us = waiting.elapsed().as_micros() as u64;
     LATE_STATS[12].fetch_add(us, Ordering::Relaxed);
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
+    crate::tv_esperas::relay(why, us);
+    if fence.is_some() {
+        crate::tv_esperas::fence_settle(us, met_after);
+    }
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
     note_hitch_us(HITCH_GPU_WAIT, us);
 }
@@ -7565,7 +7576,9 @@ fn late_line(frames: f64) {
     {
         let most = LAND_STATS[0].swap(0, Ordering::Relaxed);
         let longest = LAND_STATS[1].swap(0, Ordering::Relaxed) as f64 / 1000.0;
-        let r = crate::queue::release_waited().map(|us| us as f64 / 1000.0 / frames);
+        let raw = crate::queue::release_waited();
+        crate::tv_esperas::queue_waits(&raw);
+        let r = raw.map(|us| us as f64 / 1000.0 / frames);
         tracing::info!(
             "landed lists: at most {most} waiting at once for their reset, {longest:.2} ms the longest from a landing to its reset; \
              waiting to look at what queues hold, per frame: the title's queue calls {:.2} ms, its presents {:.2}, \
@@ -16058,6 +16071,7 @@ impl Meter {
         crate::hostmem::second();
         crate::tv_vram_medida::second();
         crate::tv_parpadeo::second();
+        crate::tv_esperas::second(frames);
         crate::heaps::second();
         crate::heapfeed::line(frames);
         crate::shadow::object_direct_line(frames);
@@ -16503,6 +16517,10 @@ impl Host {
                 None
             };
             let copy_src = sl_warped.as_ref().or(direct_warped.as_ref()).unwrap_or(texture);
+            // TV_NAN (solo mide): NaN/Inf/negativos en targets de coma flotante.
+            if let Some(keep) = crate::tv_nan::record(&self.device, list) {
+                copy.hold(keep);
+            }
             let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
             for plane in &over {
                 let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);

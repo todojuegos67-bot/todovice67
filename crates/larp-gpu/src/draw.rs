@@ -4449,6 +4449,12 @@ impl State {
     #[inline]
     fn tv_recorded(&self, list: &HostList, draw: bool) {
         crate::tv_parpadeo::recorded(list, crate::pipeline::tv_id(self.pipeline as This));
+        // TV_NAN: un fotograma cada 2 s apunta su primer render target.
+        if draw && crate::tv_nan::armed() {
+            if let Some(&target) = self.targets.first() {
+                crate::tv_nan::candidate(target, crate::pipeline::tv_id(self.pipeline as This));
+            }
+        }
         if draw {
             let depth_only = self.targets.is_empty() && self.depth != 0;
             let at = if depth_only { self.depth } else { 0 };
