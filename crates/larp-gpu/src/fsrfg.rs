@@ -27,9 +27,12 @@
 //! of its presenting side.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use windows::Win32::Graphics::Direct3D12::{ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
 };
@@ -289,6 +292,12 @@ pub(crate) struct Context {
     pub(crate) provider: String,
     /// The card memory it took, in bytes (0: not said).
     pub(crate) memory: u64,
+    /// TodoVice 67 (`LARP_TV_FSR_SWAPCHAIN=1`): AMD's frame generation swap
+    /// chain this context was last configured with (0: none). It is
+    /// configured off on that swap chain before it is destroyed.
+    linked: AtomicU64,
+    /// Configured off on that swap chain for a frame presented as it is.
+    paused: AtomicBool,
 }
 
 // SAFETY: the runtime's handle, used under [`crate::dlssfg`]'s lock.
@@ -299,6 +308,12 @@ unsafe impl Sync for Context {}
 impl Drop for Context {
     fn drop(&mut self) {
         let Some(api) = ffx::api() else { return };
+        // TodoVice 67: AMD's swap chain calls the context while it presents:
+        // off there first, and its presents in the air waited for.
+        let linked = self.linked.load(Relaxed);
+        if linked != 0 {
+            unlink(self.handle, linked as *mut c_void);
+        }
         // Every list of ours that named the context has run (as for NGX's
         // feature, `crate::dlssfg`). The SDK's shutdown configures the
         // context off first to flush its replacement swap chain's work,
@@ -381,13 +396,27 @@ impl Context {
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory })
+        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, linked: AtomicU64::new(0), paused: AtomicBool::new(false) })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
-        if f.outputs.is_empty() {
+        self.evaluate(list, f, false)
+    }
+
+    /// TodoVice 67 (`LARP_TV_FSR_SWAPCHAIN=1`): with AMD's frame generation
+    /// swap chain ([`swap_chain`]) as `f.swap_chain`: only the configuration
+    /// (the swap chain and our generation callback named) and the
+    /// preparation are recorded on `list`; the generation itself is
+    /// dispatched by AMD's swap chain at the next Present, on its own list,
+    /// from the back buffer presented, and it shows and paces the pictures.
+    pub(crate) fn prepare_for_swap_chain(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
+        self.evaluate(list, f, true)
+    }
+
+    fn evaluate(&self, list: &ID3D12GraphicsCommandList, f: &Frame, amd_swap_chain: bool) -> Result<(), String> {
+        if !amd_swap_chain && f.outputs.is_empty() {
             return Err("no target for a generated frame".to_owned());
         }
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
@@ -402,7 +431,8 @@ impl Context {
             dims(f.depth),
             dims(f.vectors),
             dims(f.picture),
-            dims(&f.outputs[0]),
+            // With AMD's swap chain there are no targets of ours.
+            f.outputs.first().map_or(f.size, dims),
         );
         if let Some(why) = unfit {
             return Err(format!("the frame is not given to the context: {why}"));
@@ -410,17 +440,25 @@ impl Context {
         let frame = self.next.fetch_add(1, Relaxed);
         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
         let mut handle = self.handle;
+        // TodoVice 67: with AMD's swap chain, its generation goes through
+        // our callback (as AMD's sample: `ffxDispatch` on the context) and
+        // the context is told of the swap chain (no NO_SWAPCHAIN flag).
+        let (generation_callback, generation_callback_context, flags) = if amd_swap_chain {
+            (dispatch_callback as *const c_void, self.handle, 0)
+        } else {
+            (std::ptr::null(), std::ptr::null_mut(), NO_SWAP_CHAIN)
+        };
         let configure = Configure {
             header: Header::new(ffx::CONFIGURE_FRAMEGENERATION),
             swap_chain: f.swap_chain,
             present_callback: std::ptr::null(),
             present_callback_context: std::ptr::null_mut(),
-            generation_callback: std::ptr::null(),
-            generation_callback_context: std::ptr::null_mut(),
+            generation_callback,
+            generation_callback_context,
             enabled: true,
             allow_async: false,
             hudless: f.hudless.map_or(Resource::NONE, |h| ffx::resource(h, ffx::STATE_COMPUTE_READ)),
-            flags: NO_SWAP_CHAIN,
+            flags,
             only_generated: false,
             rect,
             frame,
@@ -430,6 +468,10 @@ impl Context {
         let result = unsafe { (api.configure)(&mut handle, &configure.header) };
         if result != OK {
             return Err(format!("configuring returned FidelityFX {result}"));
+        }
+        if amd_swap_chain {
+            self.linked.store(f.swap_chain as u64, Relaxed);
+            self.paused.store(false, Relaxed);
         }
         let mut camera = CameraInfo {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO),
@@ -441,7 +483,7 @@ impl Context {
         let mut prepare = Prepare {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2),
             frame,
-            flags: NO_SWAP_CHAIN,
+            flags,
             list: list.as_raw(),
             render: f.render,
             jitter: f.jitter,
@@ -472,6 +514,10 @@ impl Context {
         if result != OK {
             return Err(format!("the preparation returned FidelityFX {result}"));
         }
+        if amd_swap_chain {
+            // AMD's swap chain generates at the Present that follows.
+            return Ok(());
+        }
         let mut outputs = [Resource::NONE; 4];
         let count = f.outputs.len().clamp(1, 4);
         for (slot, target) in outputs.iter_mut().zip(f.outputs.iter().take(count)) {
@@ -497,6 +543,219 @@ impl Context {
         }
         Ok(())
     }
+}
+
+// ---------------------------------------------------------------------------
+// TodoVice 67: AMD's frame generation swap chain (`LARP_TV_FSR_SWAPCHAIN=1`).
+//
+// As in the Demon's Souls port (`fsr3-fg.cpp`, Vulkan), FidelityFX's own
+// frame interpolation swap chain presents and paces the title's frame and
+// the generated one, instead of our pacer thread on our own swap chain.
+// Layouts from FidelityFX-SDK `ffx_api_framegeneration_dx12.h` (x64).
+
+/// `FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_FOR_HWND_DX12`:
+/// backend DX12 (0), effect `FRAMEGENERATIONSWAPCHAIN` (0x0003_0000), 0x06.
+const CREATE_FGSWAPCHAIN_FOR_HWND_DX12: u64 = 0x0003_0006;
+/// `FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_WAIT_FOR_PRESENTS_DX12`.
+const DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12: u64 = 0x0003_0007;
+
+/// `ffxCreateContextDescFrameGenerationSwapChainForHwndDX12`.
+#[repr(C)]
+struct SwapChainForHwnd {
+    header: Header,
+    swap_chain: *mut *mut c_void,
+    hwnd: *mut c_void,
+    desc: *const DXGI_SWAP_CHAIN_DESC1,
+    fullscreen: *const c_void,
+    factory: *mut c_void,
+    queue: *mut c_void,
+}
+
+const _: () = assert!(std::mem::size_of::<SwapChainForHwnd>() == 64);
+
+/// The swap chain's context and the swap chain (raw, for identity).
+struct AmdSwapChain {
+    context: ffx::Context,
+    swap_chain: usize,
+}
+
+// SAFETY: the runtime's handle, used under [`AMD_SWAP_CHAIN`]'s lock.
+unsafe impl Send for AmdSwapChain {}
+
+static AMD_SWAP_CHAIN: Mutex<Option<AmdSwapChain>> = Mutex::new(None);
+static AMD_ON: AtomicBool = AtomicBool::new(false);
+
+/// Whether `LARP_TV_FSR_SWAPCHAIN=1` asks for AMD's swap chain (off by default).
+pub(crate) fn swap_chain_asked() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| {
+        std::env::var("LARP_TV_FSR_SWAPCHAIN")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+    })
+}
+
+/// Whether the swap chain the title presents on is AMD's.
+pub(crate) fn amd_swap_chain_on() -> bool {
+    AMD_ON.load(Relaxed)
+}
+
+/// Whether `swap_chain` is AMD's frame generation swap chain.
+pub(crate) fn is_amd_swap_chain(swap_chain: &IDXGISwapChain3) -> bool {
+    let guard = AMD_SWAP_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().is_some_and(|s| s.swap_chain == swap_chain.as_raw() as usize)
+}
+
+/// AMD's frame generation swap chain for `hwnd` (made through the system
+/// DXGI `factory`, not Streamline's proxy), presenting on `queue`; None
+/// (the caller makes its own) unless `LARP_TV_FSR_SWAPCHAIN=1` and the
+/// runtime makes one.
+pub(crate) fn swap_chain(
+    factory: &IDXGIFactory2,
+    queue: &ID3D12CommandQueue,
+    hwnd: HWND,
+    desc: &DXGI_SWAP_CHAIN_DESC1,
+) -> Option<IDXGISwapChain3> {
+    if !swap_chain_asked() {
+        return None;
+    }
+    if let Err(why) = ffx::prepare() {
+        tracing::warn!("FSR FG: AMD swap chain not made ({why}); our own swap chain and pacer");
+        return None;
+    }
+    let api = ffx::api()?;
+    let mut previous = AMD_SWAP_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(old) = previous.take() {
+        // A swap chain made again (another window): the old one's context first.
+        let mut context = old.context;
+        // SAFETY: a context the runtime made.
+        unsafe { (api.destroy)(&mut context, std::ptr::null()) };
+        AMD_ON.store(false, Relaxed);
+    }
+    let mut out: *mut c_void = std::ptr::null_mut();
+    let mut create = SwapChainForHwnd {
+        header: Header::new(CREATE_FGSWAPCHAIN_FOR_HWND_DX12),
+        swap_chain: &mut out,
+        hwnd: hwnd.0,
+        desc,
+        fullscreen: std::ptr::null(),
+        factory: factory.as_raw(),
+        queue: queue.as_raw(),
+    };
+    let mut context: ffx::Context = std::ptr::null_mut();
+    // SAFETY: a description that lives until the call returns; the runtime
+    // writes an owned `IDXGISwapChain4` into `out`.
+    let result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    if result != OK || out.is_null() || context.is_null() {
+        tracing::warn!(result, "FSR FG: AMD swap chain not made; our own swap chain and pacer");
+        if !context.is_null() {
+            // SAFETY: as above.
+            unsafe { (api.destroy)(&mut context, std::ptr::null()) };
+        }
+        return None;
+    }
+    // SAFETY: the runtime's reference, now ours.
+    let made = unsafe { IDXGISwapChain4::from_raw(out) };
+    let Ok(made) = made.cast::<IDXGISwapChain3>() else {
+        // SAFETY: as above (the swap chain went with `made`).
+        unsafe { (api.destroy)(&mut context, std::ptr::null()) };
+        return None;
+    };
+    *previous = Some(AmdSwapChain { context, swap_chain: made.as_raw() as usize });
+    AMD_ON.store(true, Relaxed);
+    tracing::info!(
+        width = desc.Width,
+        height = desc.Height,
+        format = desc.Format.0,
+        buffers = desc.BufferCount,
+        "FSR FG: AMD swapchain on (FidelityFX frame interpolation swap chain presents and paces FSR frame \
+         generation; our pacer is bypassed for FSR; LARP_TV_FSR_SWAPCHAIN=1)"
+    );
+    Some(made)
+}
+
+/// Waits for AMD's swap chain's presents in the air (bounded by the runtime).
+pub(crate) fn wait_for_amd_presents() {
+    let Some(api) = ffx::api() else { return };
+    let guard = AMD_SWAP_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(s) = guard.as_ref() else { return };
+    let mut context = s.context;
+    let wait = Header::new(DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12);
+    // SAFETY: the swap chain's context and a description that lives until the call returns.
+    let result = unsafe { (api.dispatch)(&mut context, &wait) };
+    if result != OK {
+        tracing::debug!(result, "FSR FG: AMD swap chain wait for presents");
+    }
+}
+
+/// Frame generation off on AMD's swap chain for `context` (the switch
+/// guard): configured off, callbacks let go, presents in the air waited for.
+fn unlink(handle: ffx::Context, swap_chain: *mut c_void) {
+    configure_off(handle, swap_chain);
+    wait_for_amd_presents();
+}
+
+/// Frame generation configured off on AMD's swap chain, without waiting.
+fn configure_off(handle: ffx::Context, swap_chain: *mut c_void) {
+    let Some(api) = ffx::api() else { return };
+    let off = Configure {
+        header: Header::new(ffx::CONFIGURE_FRAMEGENERATION),
+        swap_chain,
+        present_callback: std::ptr::null(),
+        present_callback_context: std::ptr::null_mut(),
+        generation_callback: std::ptr::null(),
+        generation_callback_context: std::ptr::null_mut(),
+        enabled: false,
+        allow_async: false,
+        hudless: Resource::NONE,
+        flags: 0,
+        only_generated: false,
+        rect: [0; 4],
+        frame: 0,
+    };
+    let mut handle = handle;
+    // SAFETY: a context the runtime made; a description that lives until the call returns.
+    let result = unsafe { (api.configure)(&mut handle, &off.header) };
+    if result != OK {
+        tracing::warn!(result, "FSR FG: AMD swap chain: frame generation could not be configured off");
+    }
+}
+
+impl Context {
+    /// TodoVice 67: frame generation off on AMD's swap chain (FSR FG turned
+    /// off or the context about to be replaced); the context stays.
+    pub(crate) fn unlink_swap_chain(&self) {
+        let linked = self.linked.swap(0, Relaxed);
+        if linked != 0 {
+            unlink(self.handle, linked as *mut c_void);
+            tracing::info!("FSR FG: AMD swap chain: frame generation off (switch guard)");
+        }
+    }
+
+    /// TodoVice 67: a frame of the title's presented as it is (no inputs,
+    /// no camera, read back): AMD's swap chain must not generate to it from
+    /// the last frame's preparation. Configured off without waiting; the
+    /// next frame given to the context configures it on again.
+    pub(crate) fn pause_swap_chain(&self) {
+        let linked = self.linked.load(Relaxed);
+        if linked != 0 && !self.paused.swap(true, Relaxed) {
+            configure_off(self.handle, linked as *mut c_void);
+        }
+    }
+}
+
+/// `FfxApiFrameGenerationDispatchFunc`: AMD's swap chain asks for the
+/// generation, on its own list, as AMD's sample answers it: `ffxDispatch`
+/// on the frame generation context (`user`).
+unsafe extern "C" fn dispatch_callback(params: *mut Header, user: *mut c_void) -> u32 {
+    let Some(api) = ffx::api() else { return ffx::ERROR };
+    if params.is_null() || user.is_null() {
+        return ffx::ERROR;
+    }
+    let mut handle: ffx::Context = user;
+    // SAFETY: the runtime's `ffxDispatchDescFrameGeneration` (header first)
+    // and a live context (configured off before it is destroyed).
+    unsafe { (api.dispatch)(&mut handle, params) }
 }
 
 #[cfg(test)]
