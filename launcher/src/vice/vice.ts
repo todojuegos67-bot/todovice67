@@ -84,6 +84,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     A('motion_blur', 'Desenfoque de movimiento'), A('vignette', 'Viñeta'), A('heat_haze', 'Distorsión del calor'),
     // Nitidez a distancia (como Bogdy: distancia de texturas 1,5 y árboles lejanos): detalle de textura más lejos.
     A('tex_lod_scale_global', 'Distancia de texturas'), A('tex_lod_scale_lod', 'Texturas de lo lejano (árboles)'), A('imposter_quality', 'Árboles y objetos lejanos'),
+    A('water_quality', 'Calidad del agua'), A('water_reflection_ssr', 'Reflejos del agua'), A('water_tessellation_quality', 'Olas del agua (teselación)'),
   ] },
   { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
     A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Ilimitado'], ['1', 'Antilag Ultra (G-Sync, auto)'], ['30', '30'], ['40', '40'], ['60', '60'], ['90', '90'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
@@ -326,7 +327,7 @@ function presetActual(): string {
   return s.config.launch.console === 'series-s' ? 'series-s' : 'series-x'
 }
 const esPc = () => presetActual() === 'pc'
-const DETALLE_PC = new Set(['draw_scale', 'crowd_density', 'traffic_density', 'texture_detail', 'tessellation', 'shadow_soft_shadows', 'shadow_grass_shadows', 'pom_quality', 'subsurface_scatter_quality', 'particle_quality', 'mirror_quality', 'depth_of_field', 'motion_blur', 'vignette', 'heat_haze', 'tex_lod_scale_global', 'tex_lod_scale_lod', 'imposter_quality'])
+const DETALLE_PC = new Set(['draw_scale', 'crowd_density', 'traffic_density', 'texture_detail', 'tessellation', 'shadow_soft_shadows', 'shadow_grass_shadows', 'pom_quality', 'subsurface_scatter_quality', 'particle_quality', 'mirror_quality', 'depth_of_field', 'motion_blur', 'vignette', 'heat_haze', 'tex_lod_scale_global', 'tex_lod_scale_lod', 'imposter_quality', 'water_quality', 'water_reflection_ssr', 'water_tessellation_quality'])
 // Solo en el perfil PC: un nivel para todo (Ultra, Alto, Medio, Bajo); luego cada grupo se puede afinar.
 function nivelPc(): string {
   const ns = gruposGraf.map(nivelDeGrupo)
