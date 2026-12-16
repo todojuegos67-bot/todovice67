@@ -868,9 +868,59 @@ pub(crate) fn wait_for_amd_presents() {
     }
 }
 
+/// `FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_REGISTERUIRESOURCE_DX12`.
+const CONFIGURE_FGSWAPCHAIN_REGISTERUIRESOURCE_DX12: u64 = 0x0003_0002;
+/// `FFX_FRAMEGENERATION_UI_COMPOSITION_FLAG_USE_PREMUL_ALPHA` and
+/// `_ENABLE_INTERNAL_UI_DOUBLE_BUFFERING` (the swap chain copies the layer
+/// at Present on the title's queue, so ours is written again next frame).
+const UI_PREMUL_ALPHA: u32 = 1 << 0;
+const UI_DOUBLE_BUFFERING: u32 = 1 << 1;
+
+/// `ffxConfigureDescFrameGenerationSwapChainRegisterUiResourceDX12`.
+#[repr(C)]
+struct RegisterUi {
+    header: Header,
+    ui: Resource,
+    flags: u32,
+}
+
+/// TodoVice 67: the HUD layer (`crate::hudlayer`) AMD's swap chain
+/// composites over every picture it shows from the next Present on, in a
+/// pixel or compute shader's read state; `None` takes it off. Said once
+/// each way; false where the runtime refused.
+pub(crate) fn register_ui(ui: Option<&ID3D12Resource>) -> bool {
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    if ui.is_none() && !REGISTERED.load(Relaxed) {
+        return true;
+    }
+    let Some(api) = ffx::api() else { return false };
+    let guard = AMD_SWAP_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(s) = guard.as_ref() else { return false };
+    let desc = RegisterUi {
+        header: Header::new(CONFIGURE_FGSWAPCHAIN_REGISTERUIRESOURCE_DX12),
+        ui: ui.map_or(Resource::NONE, |r| ffx::resource(r, ffx::STATE_PIXEL_COMPUTE_READ)),
+        flags: if ui.is_some() { UI_PREMUL_ALPHA | UI_DOUBLE_BUFFERING } else { 0 },
+    };
+    let mut context = s.context;
+    // SAFETY: the swap chain's context; a description that lives until the call returns.
+    let result = unsafe { (api.configure)(&mut context, &desc.header) };
+    REGISTERED.store(ui.is_some() && result == OK, Relaxed);
+    static SAID: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
+    let which = if result != OK { 2 } else { usize::from(ui.is_some()) };
+    if !SAID[which].swap(true, Relaxed) {
+        match which {
+            2 => tracing::warn!(result, "FSR FG: AMD swap chain refused the HUD layer (said once)"),
+            1 => tracing::info!("FSR FG: AMD swap chain: HUD layer registered (composited over real and generated frames; said once)"),
+            _ => tracing::info!("FSR FG: AMD swap chain: no HUD layer this frame (said once)"),
+        }
+    }
+    result == OK
+}
+
 /// Frame generation off on AMD's swap chain for `context` (the switch
 /// guard): configured off, callbacks let go, presents in the air waited for.
 fn unlink(handle: ffx::Context, swap_chain: *mut c_void) {
+    register_ui(None);
     configure_off(handle, swap_chain);
     wait_for_amd_presents();
 }
@@ -920,6 +970,7 @@ impl Context {
     pub(crate) fn pause_swap_chain(&self) {
         let linked = self.linked.load(Relaxed);
         if linked != 0 && !self.paused.swap(true, Relaxed) {
+            register_ui(None);
             configure_off(self.handle, linked as *mut c_void);
         }
     }

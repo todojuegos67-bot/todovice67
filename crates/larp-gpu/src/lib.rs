@@ -66,6 +66,7 @@ pub mod fsr;
 pub mod xess;
 pub mod xefg;
 mod fsrfg;
+mod hudlayer;
 mod fgpace;
 pub mod capture;
 pub mod console;

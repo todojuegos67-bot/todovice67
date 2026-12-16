@@ -1163,6 +1163,47 @@ fn fit_hudless(
     Some(fitted)
 }
 
+/// The state the HUD layer ([`crate::hudlayer`]) is in between the lists
+/// that use it: the one it is registered in with AMD's swap chain.
+const UI_REST: D3D12_RESOURCE_STATES =
+    D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0);
+
+/// The HUD layer's target: one, of the picture's size and format (AMD's
+/// swap chain copies it at each Present, on the title's queue, before our
+/// next frame's list writes it again).
+static HUD_LAYER: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
+
+/// The HUD layer's target for pictures of `size` and `format`, made again
+/// where it changed (the old one kept until `p`'s lists have run).
+fn hud_layer_target(p: &mut Presenting, size: [u32; 2], format: DXGI_FORMAT) -> Option<ID3D12Resource> {
+    let mut held_layer = held(&HUD_LAYER);
+    if let Some(ui) = held_layer.as_ref() {
+        let (desc, _) = describe(ui);
+        if desc.Width == u64::from(size[0]) && desc.Height == size[1] && desc.Format == format {
+            return Some(ui.clone());
+        }
+    }
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Alignment: 0,
+        Width: u64::from(size[0]),
+        Height: size[1],
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: Default::default(),
+        Flags: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+    };
+    let made = texture(&desc, UI_REST)?;
+    if let Some(old) = held_layer.replace(made.clone()) {
+        // The swap chain may still name it: off before it goes.
+        crate::fsrfg::register_ui(None);
+        p.retire(Box::new(old));
+    }
+    Some(made)
+}
+
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
 pub(crate) struct XefgInputs {
     pub(crate) depth: ID3D12Resource,
@@ -2052,6 +2093,10 @@ pub(crate) fn present(
         }
     }
     let mut fitted: Option<Arc<HudlessCopy>> = None;
+    // TodoVice 67: on AMD's swap chain the HUD goes as a layer of its own
+    // (`crate::hudlayer`): drawn here, registered before the Present.
+    let ui = if amd && crate::hudlayer::wanted() && composite.is_some() { hud_layer_target(&mut *p, size, format) } else { None };
+    let mut layered = false;
     let ran = p.run(host, |list| {
         fitted = composite.as_ref().and_then(|c| fit_hudless(host, list, c, size, format));
         if feature.is_none() {
@@ -2083,6 +2128,26 @@ pub(crate) fn present(
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             )]);
+            if let (Some(ui), Some(h), true) = (ui.as_ref(), fitted.as_ref(), feature.is_some()) {
+                // The layer: the picture where it differs from the HUD-less
+                // copy (both of `size` and `format`: `take_hudless`,
+                // `fit_hudless`). The back buffer gets the copy after a
+                // generation that succeeded (below).
+                let both = D3D12_RESOURCE_STATES(
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
+                );
+                list.ResourceBarrier(&[
+                    transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, both),
+                    transition(&h.texture, INPUT_REST, both),
+                    transition(ui, UI_REST, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                ]);
+                layered = crate::hudlayer::record(host, list, ui, size, format, &pictures.kept, &h.texture);
+                list.ResourceBarrier(&[
+                    transition(&pictures.kept, both, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    transition(&h.texture, both, INPUT_REST),
+                    transition(ui, D3D12_RESOURCE_STATE_RENDER_TARGET, UI_REST),
+                ]);
+            }
             if let Some(feature) = &feature {
                 let to_write: Vec<_> = pictures
                     .generated
@@ -2098,7 +2163,9 @@ pub(crate) fn present(
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
                     picture: &pictures.kept,
-                    hudless: fitted.as_ref().map(|c| &c.texture),
+                    // With the layer the back buffer is the HUD-less copy:
+                    // nothing of the HUD left to tell apart.
+                    hudless: fitted.as_ref().filter(|_| !layered).map(|c| &c.texture),
                     outputs: &pictures.generated,
                     size,
                     format,
@@ -2191,6 +2258,47 @@ pub(crate) fn present(
         p.pace.reset();
         // The floor (two refresh periods between the title's presents: one
         // between the pictures AMD shows) and the real shown intervals.
+        // The HUD-less copy into the picture shown (the HUD comes back as
+        // the layer AMD's swap chain composites over it and over the
+        // generated frame); else no layer.
+        let mut registered = false;
+        if layered && let (Some(ui), Some(h)) = (ui.as_ref(), fitted.as_ref()) {
+            let kept = &pictures.kept;
+            let copied = p.run(host, |list| {
+                // SAFETY: an open list of ours; our textures in their states of rest, left there.
+                unsafe {
+                    list.ResourceBarrier(&[
+                        transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST),
+                        transition(&h.texture, INPUT_REST, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    ]);
+                    list.CopyResource(kept, &h.texture);
+                    list.ResourceBarrier(&[
+                        transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, PICTURE_REST),
+                        transition(&h.texture, D3D12_RESOURCE_STATE_COPY_SOURCE, INPUT_REST),
+                    ]);
+                }
+            });
+            p.retire(Box::new((h.clone(), ui.clone())));
+            registered = copied && crate::fsrfg::register_ui(Some(ui));
+            if copied && !registered {
+                // Refused: the picture with its HUD again.
+                let shown_texture = shown.texture.clone();
+                let _ = p.run(host, |list| {
+                    // SAFETY: as above; the title's picture read as in the first list.
+                    unsafe {
+                        let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+                        crate::barriers::record_textures(list, &read);
+                        list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                        list.CopyResource(kept, &shown_texture);
+                        list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, PICTURE_REST)]);
+                        crate::barriers::record_textures(list, &unread);
+                    }
+                });
+            }
+        }
+        if !registered {
+            crate::fsrfg::register_ui(None);
+        }
         crate::fsrfg::amd_floor();
         crate::fsrfg::sample_shown(&p.swap_chain);
         p.show(host, Shown::Kept);
