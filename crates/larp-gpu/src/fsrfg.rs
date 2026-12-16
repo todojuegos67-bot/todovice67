@@ -632,7 +632,8 @@ pub(crate) fn swap_chain_asked() -> bool {
             _ => None,
         })
     });
-    env.unwrap_or_else(crate::dlssfg::fsr_chosen)
+    // TodoVice 67 (16/12): por defecto el camino de VODKA (su HUD va bien); el de AMD solo con =1.
+    env.unwrap_or(false)
 }
 
 /// Whether the swap chain the title presents on is AMD's.
