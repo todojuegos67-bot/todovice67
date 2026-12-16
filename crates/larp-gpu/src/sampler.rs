@@ -26,6 +26,14 @@ struct Fields {
     border: [f32; 4],
 }
 
+/// `LARP_ANISO` (2..=16): anisotropic filtering forced on; 0 off (read once).
+fn forced_anisotropy() -> u32 {
+    static LEVEL: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        std::env::var("LARP_ANISO").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|&n| n >= 2).map_or(0, |n| n.min(16))
+    })
+}
+
 impl Fields {
     fn host(&self) -> D3D12_SAMPLER_DESC {
         let linear = |f: u32| u32::from(f == 1 || f == 3);
@@ -42,6 +50,20 @@ impl Fields {
             2 => 3,
             _ => u32::from(compares),
         };
+        // TodoVice 67 (LARP_ANISO, the launcher's "Filtrado anisotrópico"): the
+        // title's plain trilinear samplers become anisotropic, and its own
+        // anisotropic ones reach at least that level. Comparison, min/max and
+        // samplers with no linear mip filter are left as they are.
+        let forced = forced_anisotropy();
+        let upgrade = forced > 1
+            && !aniso
+            && !compares
+            && self.mode == 0
+            && self.mip == 2
+            && linear(self.min) == 1
+            && linear(self.mag) == 1;
+        let aniso_level = if aniso { self.anisotropy.clamp(1, 16).max(if compares { 1 } else { forced }) } else { forced };
+        let aniso = aniso || upgrade;
         let filter = if aniso {
             0x55
         } else {
@@ -54,11 +76,7 @@ impl Fields {
             AddressW: D3D12_TEXTURE_ADDRESS_MODE(self.address[2] as i32),
             // Tequila 94e3ef8: leave LARP_MIP_BIAS to the shared host policy.
             MipLODBias: self.bias,
-            MaxAnisotropy: if aniso {
-                self.anisotropy.clamp(1, 16)
-            } else {
-                1
-            },
+            MaxAnisotropy: if aniso { aniso_level.clamp(1, 16) } else { 1 },
             ComparisonFunc: D3D12_COMPARISON_FUNC(self.compare.max(1) as i32),
             BorderColor: self.border,
             MinLOD: self.min_lod,

@@ -97,6 +97,8 @@ pub struct LaunchOptions {
     pub perf_overlay: bool,
     /// TodoVice 67: límite de FPS del juego (LARP_FRAME_RATE); 0 = sin límite.
     pub fps_limit: u32,
+    /// TodoVice 67: anisotropic filtering forced on the title's filtered textures (0 or 1: as the title; 2 to 16).
+    pub anisotropy: u32,
     pub hide_pipeline_banner: bool,
     pub auto_minimize: bool,
     pub game_language: String,
@@ -140,6 +142,7 @@ impl Default for LaunchOptions {
             prepare_mode: "full".into(),
             perf_overlay: false,
             fps_limit: 0,
+            anisotropy: 16,
             hide_pipeline_banner: false, // TodoVice 67: aviso discreto abajo con barra verde
             auto_minimize: true,
             game_language: "auto".into(),

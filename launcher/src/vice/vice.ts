@@ -67,6 +67,8 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
   { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
     L('console', 'Perfil base', [['series-s', 'Series S (ligero)'], ['series-x', 'Series X (calidad)']]),
     ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
+    L('anisotropy', 'Filtrado de texturas (al arrancar)', [['0', 'Como el juego'], ['4', 'Anisotrópico x4'], ['8', 'Anisotrópico x8'], ['16', 'Anisotrópico x16']]),
+    L('mipBias', 'Texturas extra nítidas (al arrancar)', [['', 'No'], ['-0.5', 'Nítidas'], ['-1', 'Extra nítidas']]),
   ] },
   { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
     A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Sin límite'], ['30', '30'], ['60', '60'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
@@ -205,7 +207,7 @@ function aviso(t: string, error = false): void {
 }
 
 const valor = (key: string) => s.valores[key] ?? 'default'
-function lanzamiento(key: string): string { return String((s.config.launch as unknown as Record<string, unknown>)[key]) }
+function lanzamiento(key: string): string { const v = (s.config.launch as unknown as Record<string, unknown>)[key]; return v === null || v === undefined ? '' : String(v) }
 
 function opcionesSelect(actual: string, opciones: [string, string][]): string {
   return opciones.map(([v, n]) => `<option value="${esc(v)}"${v === actual ? ' selected' : ''}>${esc(n)}</option>`).join('')
@@ -649,7 +651,8 @@ function conectarFilas(): void {
     sel.onchange = () => {
       const k = sel.dataset.lanz!
       const antes = (s.config.launch as unknown as Record<string, unknown>)[k]
-      const v: unknown = typeof antes === 'boolean' ? sel.value === 'true' : typeof antes === 'number' ? Number(sel.value) : sel.value
+      const v: unknown = k === 'mipBias' ? (sel.value === '' ? null : Number(sel.value))
+        : typeof antes === 'boolean' ? sel.value === 'true' : typeof antes === 'number' ? Number(sel.value) : sel.value
       ;(s.config.launch as unknown as Record<string, unknown>)[k] = v
       void guardarConfig().then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
         .catch(e => aviso(String(e), true))
