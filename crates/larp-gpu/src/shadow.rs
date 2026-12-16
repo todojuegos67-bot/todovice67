@@ -115,6 +115,9 @@ pub(crate) struct Shadow {
     /// Asks for the copy that gave no length (root views: they read from
     /// their address to the copy's end, whatever lies there).
     unsized_asks: AtomicU64,
+    /// TodoVice measurement (`crate::tv_vram_medida`): bit `1 << Who` set
+    /// by every ask of the copy since the last 30 s line (swapped to 0 there).
+    pub(crate) tv_kinds: std::sync::atomic::AtomicU32,
     /// A number no other copy has had. Its address is no name for a copy:
     /// one let go and another made may share it.
     id: u64,
@@ -1979,6 +1982,52 @@ fn piece_at(start: usize, len: usize, piece: usize) -> (usize, usize) {
     (lo, hi)
 }
 
+/// TodoVice measurement (`crate::tv_vram_medida`): every copy alive (the
+/// windows and the title buffers' copies made), each with whether it is a
+/// window. Read locks only, once per 30 s line.
+pub(crate) fn tv_medida_each(mut each: impl FnMut(&Shadow)) {
+    {
+        let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+        for s in loose.values() {
+            each(&**s);
+        }
+    }
+    let map = buffers();
+    for e in map.values() {
+        if let Some(s) = &e.shadow {
+            each(&**s);
+        }
+    }
+}
+
+impl Shadow {
+    /// TodoVice measurement: (bytes of the copy in the card's memory, bytes
+    /// in the PC's memory, is a window, lowest and highest address ever
+    /// asked, length, last use [`crate::host::moment`]). Pieces and the fed
+    /// heap are other pools (Geometry, FedHeap): 0 both.
+    pub(crate) fn tv_medida(&self) -> (u64, u64, bool, u64, u64, u64, u64) {
+        let width = self.host_shape().0;
+        let (card, pc) = if self.pieces || self.fed {
+            (0, 0)
+        } else if let Some(c) = &self.card {
+            (c.size, c.size)
+        } else if self.owned || self.mapped {
+            (width, 0)
+        } else {
+            (0, width)
+        };
+        (
+            card,
+            pc,
+            self.window,
+            self.asked[0].load(Ordering::Relaxed),
+            self.asked[1].load(Ordering::Relaxed),
+            self.len,
+            self.used.load(Ordering::Relaxed),
+        )
+    }
+}
+
 /// Copies of windows outside buffers let go since the start, and their
 /// bytes.
 static LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -2400,6 +2449,7 @@ impl Shadow {
     /// two uses).
     pub(crate) fn used_by(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         self.place.asked(ask.who());
+        crate::tv_vram_medida::kind(&self.tv_kinds, ask.who());
         self.used_again();
         if let Some(object) = &self.uploaded
             && object.lock_open()
@@ -2429,6 +2479,7 @@ impl Shadow {
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         let _zone = larp_tracy::zone_fine!("mirror: refresh asked");
         self.place.asked(ask.who());
+        crate::tv_vram_medida::kind(&self.tv_kinds, ask.who());
         // The layer's card buffer: only held.
         if self.owned {
             self.owned_use(list, address, len, ask);
@@ -2512,6 +2563,7 @@ impl Shadow {
     pub(crate) fn refresh_exact(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         let _zone = larp_tracy::zone_fine!("mirror: exact refresh asked");
         self.place.asked(ask.who());
+        crate::tv_vram_medida::kind(&self.tv_kinds, ask.who());
         if self.owned {
             self.owned_use(list, address, len, ask);
             return;
@@ -2570,6 +2622,7 @@ impl Shadow {
             used: AtomicU64::new(crate::host::moment()),
             asked: [AtomicU64::new(u64::MAX), AtomicU64::new(0)],
             unsized_asks: AtomicU64::new(0),
+            tv_kinds: std::sync::atomic::AtomicU32::new(0),
             id: {
                 static NEXT: AtomicU64 = AtomicU64::new(1);
                 NEXT.fetch_add(1, Ordering::Relaxed)
