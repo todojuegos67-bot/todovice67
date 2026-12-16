@@ -6,7 +6,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 type Gpu = { uso: number; temperatura: number; relojMhz: number; vramUsadaMb: number; vramTotalMb: number }
 type Muestra = { cpu: number; ramUsadaGb: number; ramTotalGb: number; commitUsadoGb: number; commitTotalGb: number; gpu: Gpu | null }
 export type EstadoJuego = {
-  fps: number; ms: number; render: string; salida: string; reescalador: string; modo: string; modelo: string; fg: string; perfil: string; generados?: number; picos?: number; muestra?: number
+  fps: number; ms: number; render: string; salida: string; reescalador: string; modo: string; modelo: string; fg: string; perfil: string; generados?: number; picos?: number; muestra?: number; fsrVersion?: string
 }
 
 const verde = '#32cd32', rojo = '#ff0000', azul = '#00bfff', naranja = '#ffa500', blanco = '#ffffff', caqui = '#f0e68c', oro = '#ffd700'

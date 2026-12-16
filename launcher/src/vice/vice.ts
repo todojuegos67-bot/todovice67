@@ -527,7 +527,10 @@ function leerMetricas(texto: string): boolean {
   const fr = /FidelityFX context upscaler="\w+".*?max_render=(\d+)x(\d+) max_upscale=(\d+)x(\d+)/.exec(texto)
   if (fr && !d) { m.render = `${fr[1]}x${fr[2]}`; m.salida = `${fr[3]}x${fr[4]}`; cambio = true }
   const u = /the title made its FidelityFX context upscaler="(\w+)"/.exec(texto)
-  if (u && !d) { m.reescalador = u[1] === 'FSR' ? 'FSR 3.1' : u[1]; cambio = true }
+  if (u && !d) { m.reescalador = u[1] === 'FSR' ? (m.fsrVersion ? 'FSR ' + m.fsrVersion : 'FSR') : u[1]; cambio = true }
+  // La versión de FSR que corre de verdad (3.1 oficial, o 4.0 con nuestra compilación).
+  const fv = /FSR: the title's upscaler context made .*?runs="(\d+\.\d+)/.exec(texto)
+  if (fv) { m.fsrVersion = fv[1]; if (m.reescalador.startsWith('FSR')) m.reescalador = 'FSR ' + fv[1]; cambio = true }
   return cambio
 }
 
