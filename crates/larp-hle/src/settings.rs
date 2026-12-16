@@ -63,20 +63,11 @@ struct Opt {
     /// The environment's value, when a variable fixes the option: its text
     /// and the number.
     env: Option<(String, f64)>,
-    /// TodoVice 67, "FPS objetivo": a lower value the governor puts in for
-    /// now (never above the user's, [`governed_base`]); `None`: the user's.
-    gov: Option<f64>,
 }
 
 impl Opt {
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
-        self.gov.or_else(|| self.users())
-    }
-
-    /// The number the user's own choice writes (file or environment), the
-    /// governor's ceiling.
-    fn users(&self) -> Option<f64> {
         self.env
             .as_ref()
             .map(|e| e.1)
@@ -305,8 +296,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::NeuralRendering
         | Target::NeuralRenderingScale
         | Target::RainFix
-        | Target::PerfAlerts
-        | Target::FpsObjetivo => None,
+        | Target::PerfAlerts => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -375,7 +365,6 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
-        Target::FpsObjetivo => crate::fpsobjetivo::set_target(value.map_or(0, |v| v.round() as u32)),
         Target::PerfAlerts => {
             use larp_gpu::overlay::advisor;
             advisor::set_mode(advisor::Mode::from_setting(value));
@@ -416,7 +405,6 @@ fn ours_status(def: &Setting) -> String {
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::PerfAlerts => larp_gpu::overlay::advisor::status(),
-        Target::FpsObjetivo => crate::fpsobjetivo::status(),
         Target::FirstPerson
         | Target::FirstPersonFov
         | Target::ScreenEffect(_)
@@ -549,7 +537,6 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
             queued: None,
             title: None,
             env: env(def),
-            gov: None,
         })
         .collect();
     for line in file.strays() {
@@ -711,53 +698,6 @@ fn watch_file() {
             menu::apply_external(s, o, pick);
         }
     });
-}
-
-/// TodoVice 67, "FPS objetivo": the user's own value of an option (its
-/// file or environment value, else the title's own as last read, else for
-/// the upscaler's scale the console's default), and the governor's value
-/// in force; `None` while the option is unknown or its value not yet read.
-pub(crate) fn governed_base(key: &str) -> Option<(f64, Option<f64>)> {
-    let guard = state();
-    let s = guard.as_ref()?;
-    let o = s.opts.iter().find(|o| o.def.key == key)?;
-    let base = match o.users() {
-        Some(v) => v,
-        None if o.def.target == Target::UpscalerScale => {
-            f64::from(larp_gpu::dlss::default_scale(crate::console::current()))
-        }
-        None => o.title?,
-    };
-    Some((base, o.gov))
-}
-
-/// TodoVice 67, "FPS objetivo": puts the governor's value of an option in
-/// force (`None`: the user's again), at once: a field of the title's block
-/// through the manager's next update, one of the layer's own directly.
-/// False where it cannot take effect at once (no live hook of the manager).
-pub(crate) fn govern(key: &str, value: Option<f64>) -> bool {
-    let mut guard = state();
-    let Some(s) = guard.as_mut() else { return false };
-    let live = s.live && s.manager.is_some();
-    let Some(o) = s.opts.iter_mut().find(|o| o.def.key == key) else { return false };
-    if o.def.target.in_block() {
-        if !live {
-            return false;
-        }
-        o.gov = value;
-        o.queued = Some(o.queued.unwrap_or(o.running));
-        QUEUED.store(true, Ordering::Release);
-    } else {
-        o.gov = value;
-        ours(o.def.target, o.written());
-    }
-    true
-}
-
-/// Whether the title's settings manager takes changes at once (its update's
-/// condition is hooked).
-pub(crate) fn live() -> bool {
-    state().as_ref().is_some_and(|s| s.live && s.manager.is_some())
 }
 
 /// The output size this run asks for (the environment's); `None` where the
@@ -951,8 +891,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
-            | Target::PerfAlerts
-            | Target::FpsObjetivo => None,
+            | Target::PerfAlerts => None,
         }
     }
 }
@@ -996,8 +935,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
-            | Target::PerfAlerts
-            | Target::FpsObjetivo => {}
+            | Target::PerfAlerts => {}
         }
     }
 }
@@ -1402,7 +1340,7 @@ pub unsafe fn asking(manager: usize) {
                 pick.map_or("default", |i| o.def.choices[i].text)
             ));
         } else if o.def.target.in_block()
-            && let Some(v) = o.gov.or(o.env.as_ref().map(|e| e.1)).or(pick.map(|i| o.def.choices[i].value)).or(o.title)
+            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -2009,7 +1947,7 @@ mod tests {
         for (key, expected) in [("upscaler", "Game Default (TAAU)"), ("reflex", "off")] {
             let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
             let i = def.choices.iter().position(|choice| choice.text == "off").unwrap();
-            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None, gov: None };
+            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None };
             assert_eq!(opt.text(Some(i)), expected);
             assert_eq!(opt.def.choices[i].text, "off");
         }
@@ -2161,7 +2099,7 @@ mod tests {
         *state() = Some(State {
             path: path.clone(),
             file: file::File::parse(contents),
-            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None, gov: None }],
+            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None }],
             menu: menu::Menu::default(),
             manager: None,
             live: false,

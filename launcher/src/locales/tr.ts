@@ -561,7 +561,6 @@ export default {
   "Drive-By Aim": "Araçtan nişan al",
   "Performance overlay size": "Performans göstergesi boyutu",
   "Perf Alerts": "Performans uyarıları",
-  "Target FPS": "Hedef FPS",
   "Always": "Her zaman",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "“Otomatik” yalnızca ekran kartı belleği, sistem belleği veya gölgelendirici derlemesi nedeniyle FPS düştüğünde uyarı verir. Uyarıyı gizlemek için F11’e basın. “Her zaman”, FPS’yi neyin sınırladığını ekranın üstünde gösterir. “Kapalı” uyarıları devre dışı bırakır.",
   "PlayStation input": "PlayStation girişi",

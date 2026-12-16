@@ -561,7 +561,6 @@ export default {
   "Drive-By Aim": "التصويب من المركبة",
   "Performance overlay size": "حجم عرض مؤشرات الأداء",
   "Perf Alerts": "تنبيهات الأداء",
-  "Target FPS": "معدل الإطارات المستهدف",
   "Always": "دائمًا",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "ينبّهك وضع «تلقائي» فقط عند انخفاض معدل الإطارات بسبب ذاكرة الفيديو أو ذاكرة النظام أو تجميع المظللات. اضغط F11 لإخفاء التنبيه. يعرض وضع «دائمًا» أعلى الشاشة ما يحدّ من معدل الإطارات. يوقف وضع «معطّل» التنبيهات.",
   "PlayStation input": "إدخال PlayStation",

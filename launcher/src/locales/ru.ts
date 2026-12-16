@@ -607,7 +607,6 @@ export default {
   "Drive-By Aim": "Прицеливание из транспорта",
   "Performance overlay size": "Размер панели производительности",
   "Perf Alerts": "Предупреждения о производительности",
-  "Target FPS": "Целевой FPS",
   "Always": "Всегда",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "В режиме «Авто» предупреждение появляется, только если FPS падает из-за видеопамяти, оперативной памяти или компиляции шейдеров. Нажмите F11, чтобы скрыть его. В режиме «Всегда» вверху экрана показано, что ограничивает FPS. «Выкл» отключает предупреждения.",
   "PlayStation input": "Ввод с контроллера PlayStation",

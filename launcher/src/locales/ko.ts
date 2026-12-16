@@ -595,7 +595,6 @@ export default {
   "Drive-By Aim": "차량 사격 조준",
   "Performance overlay size": "성능 오버레이 크기",
   "Perf Alerts": "성능 알림",
-  "Target FPS": "목표 FPS",
   "Always": "항상",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "‘자동’은 VRAM, 시스템 메모리 또는 셰이더 컴파일로 인해 FPS가 떨어질 때만 알림을 표시합니다. F11을 누르면 알림이 숨겨집니다. ‘항상’은 FPS를 제한하는 요인을 화면 상단에 표시합니다. ‘끄기’는 알림을 표시하지 않습니다.",
   "PlayStation input": "PlayStation 입력",

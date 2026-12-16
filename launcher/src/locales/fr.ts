@@ -555,7 +555,6 @@ export default {
   "Other downloads": "Autres téléchargements",
   "Performance overlay size": "Taille de l’affichage des performances",
   "Perf Alerts": "Alertes de performances",
-  "Target FPS": "FPS cible",
   "Always": "Toujours",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "« Automatique » vous avertit uniquement si la mémoire vidéo, la mémoire vive ou la compilation des shaders fait baisser les FPS. Appuyez sur F11 pour masquer l’alerte. « Toujours » indique en haut de l’écran ce qui limite les FPS. « Désactivé » coupe les alertes.",
   "Plugins": "Plugins",
