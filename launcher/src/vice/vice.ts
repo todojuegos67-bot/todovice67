@@ -23,19 +23,26 @@ const SN: [string, string][] = [['true', 'Sí'], ['false', 'No']]
 const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
 
 // Todas las opciones de VODKA, ordenadas por apartados y en español.
-const grupos: { id: string; titulo: string; filas: Fila[] }[] = [
-  { id: 'pantalla', titulo: 'Resolución y pantalla', filas: [
+type Pestana = 'graficos' | 'pantalla' | 'teclado' | 'juego' | 'avanzado'
+const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[] = [
+  { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
+    L('console', 'Perfil base', [['series-s', 'Series S (ligero)'], ['series-x', 'Series X (calidad)']]),
+    A('texture_quality', 'Texturas'), A('directional_shadow_quality', 'Sombras'), A('lighting_quality', 'Iluminación'),
+    A('reflection_quality', 'Reflejos'), A('draw_scale', 'Distancia de dibujado'), A('crowd_density', 'Gente'), A('traffic_density', 'Tráfico'),
+    A('motion_blur', 'Desenfoque de movimiento'),
+  ] },
+  { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
     A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Sin límite'], ['30', '30'], ['60', '60'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
     L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
-  { id: 'reescalado', titulo: 'Reescalado', filas: [
+  { id: 'reescalado', pestana: 'pantalla', titulo: 'Reescalado', filas: [
     A('upscaler', 'Reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpening', 'Nitidez'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
     L('dlssPreset', 'Modelo de DLSS', [['default', 'Predeterminado (K)'], ['M', 'M'], ['L', 'L'], ['K', 'K']]),
     A('ray_reconstruction', 'Ray Reconstruction'), A('neural_rendering', 'Neural Rendering (DLSS 5)'), A('neural_rendering_scale', 'Resolución de Neural Rendering'),
     A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal'), A('sharpen_intensity', 'Nitidez del juego'),
   ] },
-  { id: 'fg', titulo: 'Frame generation y anti-lag', filas: [
+  { id: 'fg', pestana: 'pantalla', titulo: 'Frame generation y anti-lag', filas: [
     A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (NVIDIA Reflex)'),
     A('frame_warp', 'Reflex 2 Frame Warp'), A('frame_warp_reach', 'Alcance de Frame Warp'), L('useMfgUnlocker', 'Desbloqueo multi-FG (RTX 40)', SN),
   ] },
@@ -80,7 +87,7 @@ const grupos: { id: string; titulo: string; filas: Fila[] }[] = [
     A('motion_blur', 'Desenfoque de movimiento'), A('motion_blur_limit', 'Límite del desenfoque'), A('motion_blur_scale', 'Intensidad del desenfoque'),
     A('depth_of_field', 'Profundidad de campo'), A('vignette', 'Viñeta'), A('aim_vignette', 'Viñeta al apuntar y correr'), A('dark_edges', 'Bordes oscuros'), A('heat_haze', 'Calima'),
   ] },
-  { id: 'juego', titulo: 'Juego', filas: [
+  { id: 'juego', pestana: 'juego', titulo: 'Juego', filas: [
     A('first_person', 'Primera persona'), A('first_person_fov', 'Campo de visión (1.ª persona)'),
     L('gameLanguage', 'Idioma del juego', [['auto', 'El de Windows'], ['es-ES', 'Español (España)'], ['es-MX', 'Español (Latinoamérica)'], ['en-US', 'English'], ['fr-FR', 'Français'], ['de-DE', 'Deutsch'], ['it-IT', 'Italiano'], ['pt-BR', 'Português (Brasil)'], ['pt-PT', 'Português (Portugal)']]),
     L('skipIntro', 'Saltar intros', SN), L('ultimateEdition', 'Ultimate Edition', NS), L('viceCityPack', 'Pack Vice City', NS),
@@ -93,7 +100,7 @@ const grupos: { id: string; titulo: string; filas: Fila[] }[] = [
     L('hidePipelineBanner', 'Ocultar aviso de compilación', NS), L('autoMinimize', 'Minimizar el lanzador al jugar', SN),
     L('disableNativeMods', 'Desactivar mods nativos', NS), L('gpuCrashDiagnostics', 'Diagnóstico de cuelgues de GPU', NS),
   ] },
-  { id: 'mando', titulo: 'Mando de PlayStation', filas: [
+  { id: 'mando', pestana: 'juego', titulo: 'Mando de PlayStation', filas: [
     L('dsInput', 'Entrada', [['auto', 'Automática'], ['native', 'Nativa'], ['sdl', 'SDL']]), L('dsTriggers', 'Gatillos adaptativos', SN), L('dsHaptics', 'Vibración háptica (USB)', SN),
   ] },
 ]
@@ -103,11 +110,10 @@ const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shado
   'reflection_quality', 'volumetrics_quality', 'water_quality', 'particle_quality'] as const
 type Preset = { id: string; nombre: string; consola: string; nivel: string; texturas: string; distancia: string; densidad: string }
 const presets: Preset[] = [
-  { id: 'extremo', nombre: 'Extremo', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '125%', densidad: '100%' },
   { id: 'ultra', nombre: 'Ultra', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '100%', densidad: '100%' },
-  { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '100%', densidad: '85%' },
-  { id: 'medio', nombre: 'Medio', consola: 'series-s', nivel: 'medium', texturas: 'full', distancia: '90%', densidad: '75%' },
-  { id: 'bajo', nombre: 'Bajo (PC modesto)', consola: 'series-s', nivel: 'low', texturas: '1 level down', distancia: '80%', densidad: '50%' },
+  { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '90%', densidad: '85%' },
+  { id: 'medio', nombre: 'Medio', consola: 'series-s', nivel: 'medium', texturas: 'full', distancia: '80%', densidad: '70%' },
+  { id: 'bajo', nombre: 'Bajo', consola: 'series-s', nivel: 'low', texturas: '1 level down', distancia: '70%', densidad: '50%' },
 ]
 
 const textos: Record<string, string> = {
@@ -131,6 +137,7 @@ const s = {
   teclas: undefined as BindingsPayload | undefined,
   aviso: '',
   abriendo: false,
+  pestana: 'graficos' as Pestana,
   metricas: { fps: 0, ms: 0, render: '', salida: '', reescalador: '', modo: '', modelo: '', fg: '', perfil: '' } as EstadoJuego,
   actualizacion: undefined as UpdateInfo | undefined,
   progresoAct: undefined as UpdateProgress | undefined,
@@ -253,20 +260,22 @@ function pintar(): void {
   </section>
   <aside class="tv-cajon" id="tv-cajon" hidden>
     <div class="tv-cajon-cab"><b>Opciones</b><button id="tv-cajon-cerrar" aria-label="Cerrar">✕</button></div>
+    <nav class="tv-pestanas">${([['graficos', 'Gráficos'], ['pantalla', 'Pantalla'], ['teclado', 'Teclado y ratón'], ['juego', 'Juego'], ['avanzado', 'Avanzado']] as [Pestana, string][])
+      .map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
     <div class="tv-cajon-cuerpo">
-      <details class="tv-grupo" open><summary>Juego y componentes</summary>
+      ${s.pestana === 'juego' ? `<details class="tv-grupo" open><summary>Juego y componentes</summary>
         <div class="tv-fila tv-ruta"><span>Carpeta del juego</span><code>${esc(s.config.paths.gameDir || 'Sin elegir')}</code>
           <button id="tv-carpeta">${listo ? 'Cambiar' : 'Elegir'}</button></div>
         <div class="tv-fila"><span>Componentes (DLSS, FSR, XeSS…)</span>
           <button id="tv-componentes">${s.componentesFaltan ? `Instalar (${s.componentesFaltan})` : 'Comprobar'}</button></div>
         <div class="tv-fila"><span>Shaders</span><button id="tv-preparar">Preparar ahora</button></div>
-      </details>
-      ${grupos.map(g => `<details class="tv-grupo"><summary>${esc(g.titulo)}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
-      ${tecladoHtml()}
-      <details class="tv-grupo"><summary>Partidas</summary>
+      </details>` : ''}
+      ${grupos.filter(g => (g.pestana ?? 'avanzado') === s.pestana).map((g, i) => `<details class="tv-grupo"${s.pestana !== 'avanzado' && i === 0 ? ' open' : ''}><summary>${esc(g.titulo)}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
+      ${s.pestana === 'teclado' ? tecladoHtml().replace('<details class="tv-grupo">', '<details class="tv-grupo" open>') : ''}
+      ${s.pestana === 'juego' ? `<details class="tv-grupo"><summary>Partidas</summary>
         <div class="tv-fila"><span>Carpeta de las partidas</span><button id="tv-partidas">Abrir carpeta</button></div>
         <div class="tv-fila"><span>Copia de seguridad</span><button id="tv-copia">Hacer copia ahora</button></div>
-      </details>
+      </details>` : ''}
       <button class="tv-avanzado" id="tv-avanzado">Todas las opciones (avanzado)</button>
     </div>
   </aside>`
@@ -428,13 +437,16 @@ function conectar(): void {
   const cajon = $('tv-cajon')!, boton = $('tv-opciones')!
   boton.onclick = () => { cajon.hidden = !cajon.hidden; boton.setAttribute('aria-expanded', String(!cajon.hidden)) }
   $('tv-cajon-cerrar')!.onclick = () => { cajon.hidden = true; boton.setAttribute('aria-expanded', 'false') }
-  $('tv-carpeta')!.onclick = () => void elegirCarpeta().then(ok => { if (ok) $('tv-cajon')!.hidden = false })
-  $('tv-componentes')!.onclick = () => void comprobarComponentes(true)
-  $('tv-preparar')!.onclick = () => { s.jugarTrasShaders = false; void arrancar('shaders') }
+  if ($('tv-carpeta')) $('tv-carpeta')!.onclick = () => void elegirCarpeta().then(ok => { if (ok) $('tv-cajon')!.hidden = false })
+  if ($('tv-componentes')) $('tv-componentes')!.onclick = () => void comprobarComponentes(true)
+  if ($('tv-preparar')) $('tv-preparar')!.onclick = () => { s.jugarTrasShaders = false; void arrancar('shaders') }
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-pestana]')) {
+    b.onclick = () => { s.pestana = b.dataset.pestana as Pestana; pintar(); $('tv-cajon')!.hidden = false; $('tv-opciones')?.setAttribute('aria-expanded', 'true') }
+  }
   const abrirAvanzado = () => { try { localStorage.setItem('tv67.avanzado', '1') } catch { /* sesión */ } location.reload() }
   const ta = $('tv-teclas-avanzado'); if (ta) ta.onclick = abrirAvanzado
-  $('tv-partidas')!.onclick = () => void invoke('open_saves_folder', { dataDir: s.config.paths.dataDir, backupId: null }).catch(e => aviso(String(e), true))
-  $('tv-copia')!.onclick = () => void invoke('backup_saves', { dataDir: s.config.paths.dataDir }).then(() => aviso('Copia de seguridad hecha.')).catch(e => aviso(String(e), true))
+  if ($('tv-partidas')) $('tv-partidas')!.onclick = () => void invoke('open_saves_folder', { dataDir: s.config.paths.dataDir, backupId: null }).catch(e => aviso(String(e), true))
+  if ($('tv-copia')) $('tv-copia')!.onclick = () => void invoke('backup_saves', { dataDir: s.config.paths.dataDir }).then(() => aviso('Copia de seguridad hecha.')).catch(e => aviso(String(e), true))
   for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-tecla]')) {
     sel.onchange = () => {
       if (!s.teclas?.bindings) return
