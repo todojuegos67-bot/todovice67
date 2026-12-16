@@ -1374,6 +1374,16 @@ impl Presenting {
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
         crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
         PRESENTED.fetch_add(1, Relaxed);
+        // TodoVice 67: the time between every picture shown with frame
+        // generation (the title's and the generated), for the report.
+        let now = Instant::now();
+        let mut s = held(&INTERVALS);
+        if let Some(last) = s.0.replace(now) {
+            let ms = now.duration_since(last).as_secs_f32() * 1000.0;
+            if s.1.len() < 4096 {
+                s.1.push(ms);
+            }
+        }
     }
 
     /// The title's next frame is here: of what still waits, the generated
@@ -2441,7 +2451,25 @@ fn pacer() {
 
 /// The report's line (diagnostics builds): what was counted since the last;
 /// none for a stretch it was off all through.
+/// Last present of frame generation and the intervals since the report.
+static INTERVALS: Mutex<(Option<Instant>, Vec<f32>)> = Mutex::new((None, Vec::new()));
+
 pub(crate) fn report(frames: f64) {
+    {
+        let mut s = held(&INTERVALS);
+        let mut v = std::mem::take(&mut s.1);
+        if v.len() >= 20 {
+            let changes: Vec<f32> = v.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+            v.sort_by(f32::total_cmp);
+            let mut c = changes;
+            c.sort_by(f32::total_cmp);
+            let q = |v: &[f32], p: f32| v[((v.len() - 1) as f32 * p) as usize];
+            tracing::info!(
+                "  frame generation pacing: {} pictures shown, between them median {:.1} ms, 5% {:.1}, 95% {:.1}, 99% {:.1}, longest {:.1}; change from one to the next median {:.1} ms, 95% {:.1}",
+                v.len(), q(&v, 0.5), q(&v, 0.05), q(&v, 0.95), q(&v, 0.99), v[v.len() - 1], q(&c, 0.5), q(&c, 0.95)
+            );
+        }
+    }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let seconds = held(&LAST).replace(Instant::now()).map_or(0.0, |last| last.elapsed().as_secs_f64());
     if generated_each() == 0 && TITLE_FRAMES.load(Relaxed) == 0 {

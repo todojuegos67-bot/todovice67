@@ -43,7 +43,9 @@ const gruposGraf: GrupoGrafico[] = [
     // Ultra de verdad: más allá de la consola (100 % = Series X). Hierba y objetos lejanos
     // con más detalle para que la vegetación no aparezca de golpe.
     numeros: { draw_scale: { ultra: '125%', high: '100%', medium: '80%', low: '70%' },
-      lod_scale: { ultra: '1.5', high: '1', medium: '1', low: '0.75' }, grass_lod: { ultra: '1.5', high: '1', medium: '1', low: '0.75' },
+      // grass_lod / lod_scale fuera: son ajustes "sin probar" de VODKA y a 1,5 el juego se cerró dos veces en la misma función
+      // (larp-image+0x4eab97e, lee una tabla de recursos fuera de memoria; 16/12).
+      lod_scale: { ultra: 'default', high: 'default', medium: 'default', low: 'default' }, grass_lod: { ultra: 'default', high: 'default', medium: 'default', low: 'default' },
       crowd_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' }, traffic_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' } } },
   { key: 'g_rt', nombre: 'Ray tracing', calidades: ['bvh_quality', 'rt_directional_shadows', 'rt_local_shadows'] },
 ]
@@ -314,11 +316,12 @@ async function buscarJuego(): Promise<boolean> {
   return false
 }
 
+// El perfil sale de los propios ajustes (igual en el lanzador y en F1, sin nada guardado aparte):
+// todo en valores de consola = Xbox (Series X o S según la consola); cualquier otra cosa = PC.
 function presetActual(): string {
-  let g: string | null = null
-  try { g = localStorage.getItem('tv67.perfil') } catch { /* sesión */ }
-  if (g === 'pc' || g === 'series-x' || g === 'series-s') return g
-  return 'pc'
+  const consola = gruposGraf.every(g => nivelDeGrupo(g) === 'default')
+  if (!consola) return 'pc'
+  return s.config.launch.console === 'series-s' ? 'series-s' : 'series-x'
 }
 const esPc = () => presetActual() === 'pc'
 const DETALLE_PC = new Set(['draw_scale', 'crowd_density', 'traffic_density', 'texture_detail', 'tessellation', 'shadow_soft_shadows', 'shadow_grass_shadows', 'pom_quality', 'subsurface_scatter_quality', 'particle_quality', 'mirror_quality', 'depth_of_field', 'motion_blur', 'vignette', 'heat_haze'])
@@ -651,7 +654,7 @@ async function arrancar(tipo: 'play' | 'shaders'): Promise<void> {
 // Lo que pone un grupo a un nivel (solo valores que el ajuste admite).
 function cambiosDeGrupo(g: GrupoGrafico, n: Nivel): Values {
   const cambios: Values = {}
-  const vale = (k: string, v: string) => s.defs.get(k)?.choices.includes(v) ?? false
+  const vale = (k: string, v: string) => v === 'default' || (s.defs.get(k)?.choices.includes(v) ?? false)
   // El primer ajuste de cada grupo (el que se ve) sigue el nivel siempre. Los ocultos solo en Ultra
   // (todo al máximo) y en Medio/Bajo (para ahorrar); en Alto se quedan como los pone el juego:
   // ponerlos todos en Alto bajó de ~40 a ~33 FPS en tu partida (log del 16/12 03:39).
@@ -691,7 +694,6 @@ function aplicarPreset(id: string): void {
   if (p.consola) s.config.launch.console = p.consola
   const cambios: Values = { motion_blur: 'off', depth_of_field: 'off' }
   for (const g of gruposGraf) Object.assign(cambios, p.nivel === 'default' ? comoConsola(g) : cambiosDeGrupo(g, p.nivel as Nivel))
-  try { localStorage.setItem('tv67.perfil', p.id) } catch { /* sesión */ }
   void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Perfil base') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
     .catch(e => aviso(String(e), true))
 }
@@ -862,17 +864,16 @@ async function iniciar(): Promise<void> {
     if (s.config.launch.console !== 'series-x') { s.config.launch.console = 'series-x'; await guardarConfig().catch(() => {}) }
     try { localStorage.setItem('tv67.defectos3', '1') } catch { /* sesión */ }
   }
-  // Perfil Xbox: todo en valores de consola, sin excepción.
-  if (!esPc()) {
-    const cambios: Values = {}
-    for (const g of gruposGraf) if (nivelDeGrupo(g) !== 'default') Object.assign(cambios, comoConsola(g))
-    if (Object.keys(cambios).length) await guardarAjustes(cambios).catch(() => {})
-  }
-  // Perfil PC: ningún grupo puede quedar en valores de consola; los que lo estén pasan a Ultra.
-  if (esPc()) {
-    const cambios: Values = {}
-    for (const g of gruposGraf) if (nivelDeGrupo(g) === 'default') Object.assign(cambios, cambiosDeGrupo(g, 'ultra'))
-    if (Object.keys(cambios).length) await guardarAjustes(cambios).catch(() => {})
+  // Una vez: la hierba y los objetos lejanos vuelven al valor del juego (a 1,5 el juego se cerraba).
+  if (!modoF1) {
+    let hecho = false
+    try { hecho = localStorage.getItem('tv67.defectos4') === '1' } catch { /* sesión */ }
+    if (!hecho) {
+      const quitar: Values = {}
+      for (const k of ['grass_lod', 'lod_scale']) if (s.defs.has(k)) quitar[k] = 'default'
+      await guardarAjustes(quitar).catch(() => {})
+      try { localStorage.setItem('tv67.defectos4', '1') } catch { /* sesión */ }
+    }
   }
   if (primeraVez) {
     const cambios: Values = {}
