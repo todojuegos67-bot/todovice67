@@ -131,6 +131,15 @@ impl FrameClock {
         }
         // Adapted from @Anon0ne's #1073. Series S can request 60 Hz for a
         // configured 40 FPS at boot and on later display commits (#1023).
+        // TodoVice 67: with a frame rate above 60 asked (LARP_FRAME_RATE: the
+        // launcher's "Ilimitado" is 1000), the title's own 60 or 30 Hz requests
+        // (at boot, on display commits and after settings changes) no longer
+        // bring the clock back to 60: it ticks at the asked rate.
+        if let Some(fps) = self.configured_fps.filter(|&f| f > 60) {
+            if matches!(asked_us, 0 | 16_666 | 16_667 | 33_333 | 33_334) {
+                return Duration::from_micros((1_000_000 + u64::from(fps) / 2) / u64::from(fps));
+            }
+        }
         match asked_us {
             16_667 if self.configured_fps == Some(40) => Duration::from_micros(25_000),
             0 => SIXTIETH,
@@ -395,6 +404,14 @@ mod tests {
             assert_eq!(clock.effective_interval_us(us, 100), Duration::from_micros(u64::from(us)));
         }
         assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
+        // TodoVice 67: above 60 the title's 60/30 Hz requests follow the asked rate.
+        for (fps, us) in [(120u32, 8_333u64), (1000, 1_000), (144, 6_944)] {
+            let clock = FrameClock { configured_fps: Some(fps), ..Default::default() };
+            for asked in [0u32, 16_667, 33_333] {
+                assert_eq!(clock.effective_interval_us(asked, 5), Duration::from_micros(us));
+            }
+            assert_eq!(clock.effective_interval_us(25_000, 5), Duration::from_millis(25));
+        }
         for configured_fps in [None, Some(0), Some(20), Some(30), Some(45), Some(60)] {
             let clock = FrameClock { configured_fps, ..Default::default() };
             assert_eq!(clock.effective_interval_us(16_667, 0), SIXTIETH);
