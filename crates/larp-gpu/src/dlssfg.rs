@@ -1670,6 +1670,12 @@ struct Presenting {
     /// clock of µs from `epoch`.
     pace: crate::fgpace::Pace,
     epoch: Instant,
+    /// TodoVice 67 (`LARP_TV_RITMO`): AMD's pacing; while `ritmo_delta` is
+    /// set, each waiting picture goes out that long after `shown_at` (when
+    /// the one before it was presented), not at its own time.
+    ritmo: crate::fgpace::Ritmo,
+    ritmo_delta: Option<Duration>,
+    shown_at: Option<Instant>,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     /// The next evaluation starts anew: the frame before it was not given
@@ -1710,6 +1716,9 @@ impl Presenting {
             interval: Duration::from_micros(33_333),
             pace: crate::fgpace::Pace::default(),
             epoch: Instant::now(),
+            ritmo: crate::fgpace::Ritmo::default(),
+            ritmo_delta: None,
+            shown_at: None,
             earlier: None,
             anew: true,
             step: Duration::from_micros(33_333),
@@ -1841,6 +1850,8 @@ impl Presenting {
             self.retire(Box::new(panel));
         }
         if ran {
+            // As AMD's presenter thread: the time taken just before Present.
+            self.shown_at = Some(Instant::now());
             self.present();
         }
     }
@@ -2490,6 +2501,24 @@ pub(crate) fn present(
     if reset {
         p.pace.reset();
     }
+    if generator == Generator::Fsr && crate::fgpace::ritmo_on() {
+        // TodoVice 67: AMD's pacing (`crate::fgpace::Ritmo`): the generated
+        // pictures and then the title's own, each `delta` after the one
+        // before went out; the first one too (held, as AMD holds it).
+        static FLOOR_US: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let floor_us = *FLOOR_US.get_or_init(|| 1_000_000 / u64::from(crate::fsrfg::refresh_hz().max(1)));
+        let now_us = now.duration_since(p.epoch).as_micros() as u64;
+        let delta = p.ritmo.title_frame(now_us, each, reset, floor_us);
+        p.ritmo_delta = Some(Duration::from_micros(delta));
+        for k in 0..each {
+            p.waiting.push_back((now, Shown::Generated(k as usize)));
+        }
+        p.waiting.push_back((now, Shown::Kept));
+        drop(presenting);
+        WAITING.notify_one();
+        return true;
+    }
+    p.ritmo_delta = None;
     let plan = p.pace.title_frame(now.duration_since(p.epoch).as_micros() as u64, each);
     let first = p.epoch + Duration::from_micros(plan.first_us);
     let step = Duration::from_micros(plan.step_us);
@@ -3087,15 +3116,24 @@ fn pacer() {
     let Some(host) = crate::host::host() else { return };
     let mut presenting = held(&PRESENTING);
     loop {
-        let due = presenting.as_ref().and_then(|p| p.waiting.front().map(|(at, _)| *at));
+        // TodoVice 67: with AMD's pacing, `delta` after the last picture shown.
+        let due = presenting.as_ref().and_then(|p| {
+            p.waiting.front().map(|(at, _)| p.ritmo_delta.zip(p.shown_at).map_or(*at, |(delta, shown)| shown + delta))
+        });
+        let margin = if presenting.as_ref().is_some_and(|p| p.ritmo_delta.is_some()) {
+            // AMD's hybrid spin: sleep until two timer periods (1 ms each) before.
+            (Duration::from_micros(3000), Duration::from_millis(2))
+        } else {
+            (Duration::from_micros(1500), Duration::from_millis(1))
+        };
         presenting = match due {
             None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
             Some(at) => {
                 let now = Instant::now();
-                if at > now + Duration::from_micros(1500) {
+                if at > now + margin.0 {
                     // Sleep until 1 ms before (the system's timers are only
                     // that precise)...
-                    WAITING.wait_timeout(presenting, at - now - Duration::from_millis(1)).unwrap_or_else(|e| e.into_inner()).0
+                    WAITING.wait_timeout(presenting, at - now - margin.1).unwrap_or_else(|e| e.into_inner()).0
                 } else if at > now {
                     // ...and the last stretch spinning, lock released, so each
                     // picture goes out at its time to the tenth of a millisecond.

@@ -80,6 +80,75 @@ impl Pace {
     }
 }
 
+
+/// TodoVice 67 (`LARP_TV_RITMO`, on by default for FSR on our path): AMD's
+/// presentation pacing, ported from FidelityFX-SDK
+/// `framegeneration/fsr3/dx12/FrameInterpolationSwapchainDX12.cpp`
+/// (`interpolationThread` and `presenterThread`, helper `SimpleMovingAverage`
+/// in `FrameInterpolationSwapchainDX12_Helpers.h`): the title's frame time is
+/// the plain average of its last 10 steps (none until 10: pictures at once, a
+/// step over 100 ms or a reset starts over); every picture, generated or the
+/// title's own, is shown `delta` after the one before it actually went out,
+/// with `delta = average / (n + 1) - stddev * 0.1 - 0.1 ms` (AMD: `average *
+/// 0.5 - variance * varianceFactor - safetyMargin` for one generated, defaults
+/// 0.1 and 0.1 ms), here never under one refresh period.
+pub(crate) const RITMO_SIZE: usize = 10;
+pub(crate) const RITMO_VARIANCE_FACTOR: f64 = 0.1;
+pub(crate) const RITMO_SAFETY_MARGIN_US: f64 = 100.0;
+const RITMO_RESET_US: u64 = 100_000;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ritmo {
+    history: [f64; RITMO_SIZE],
+    idx: usize,
+    count: usize,
+    last_us: Option<u64>,
+}
+
+pub(crate) fn ritmo_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_TV_RITMO").map_or(true, |v| v.trim() != "0"))
+}
+
+impl Ritmo {
+    fn average(&self) -> f64 {
+        if self.count < RITMO_SIZE {
+            return 0.0;
+        }
+        self.history.iter().sum::<f64>() / RITMO_SIZE as f64
+    }
+
+    fn stddev(&self) -> f64 {
+        if self.count < RITMO_SIZE {
+            return 0.0;
+        }
+        let a = self.average();
+        (self.history.iter().map(|h| (h - a) * (h - a)).sum::<f64>() / RITMO_SIZE as f64).sqrt()
+    }
+
+    /// A title frame at `now_us` with `each` generated pictures (1..=3):
+    /// the time (µs) between one shown picture and the next. `floor_us`: one
+    /// refresh period (0: none).
+    pub(crate) fn title_frame(&mut self, now_us: u64, each: u32, reset: bool, floor_us: u64) -> u64 {
+        let step = self.last_us.replace(now_us).map(|l| now_us.saturating_sub(l));
+        match step {
+            Some(s) if !reset && s <= RITMO_RESET_US => {
+                self.history[self.idx] = s as f64;
+                self.idx = (self.idx + 1) % RITMO_SIZE;
+                self.count += 1;
+            }
+            _ => {
+                self.idx = 0;
+                self.count = 0;
+            }
+        }
+        let n = f64::from(each.max(1) + 1);
+        let conservative = self.average() / n - self.stddev() * RITMO_VARIANCE_FACTOR;
+        let delta = if conservative > RITMO_SAFETY_MARGIN_US { (conservative - RITMO_SAFETY_MARGIN_US) as u64 } else { 0 };
+        delta.max(floor_us)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +290,40 @@ mod tests {
         pace.title_frame(10_000, 1);
         pace.reset();
         assert_eq!(pace.title_frame(10_500, 1).first_us, 10_500);
+    }
+
+    #[test]
+    fn ritmo_matches_amds_formula_and_floor() {
+        let mut r = Ritmo::default();
+        let mut d = 0;
+        for i in 0..=10u64 {
+            d = r.title_frame(i * 25_000, 1, false, 0);
+            if i < 10 { assert_eq!(d, 0); }
+        }
+        assert_eq!(d, 12_400); // 25 ms / 2 - 0 - 0.1 ms
+        assert_eq!(r.title_frame(11 * 25_000, 3, false, 0), 6_150);
+        assert_eq!(r.title_frame(12 * 25_000, 3, false, 7_000), 7_000);
+        // A long gap starts over: pictures at once (floor only).
+        assert_eq!(r.title_frame(12 * 25_000 + 200_000, 1, false, 4_166), 4_166);
+        // Ten jittery steps: below the even split by 0.1 sd.
+        let mut r = Ritmo::default();
+        let mut t = 0;
+        let mut d = 0;
+        for i in 0..11u64 {
+            t += if i % 2 == 0 { 20_000 } else { 30_000 };
+            d = r.title_frame(t, 1, false, 0);
+        }
+        assert_eq!(d, 12_500 - 500 - 100);
+        // Sum of the steps of a frame stays under the frame time: nothing piles up.
+        for each in 1..=3u32 {
+            let mut r = Ritmo::default();
+            let mut rng = Lcg(each as u64);
+            let mut t = 0u64;
+            for _ in 0..5000 {
+                t += (25_000.0 * rng.range(0.9, 1.1)) as u64;
+                let d = r.title_frame(t, each, false, 0);
+                assert!(d * u64::from(each + 1) <= 27_500);
+            }
+        }
     }
 }
