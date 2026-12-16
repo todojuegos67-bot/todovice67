@@ -113,9 +113,16 @@ $sc = Join-Path $fx 'tools\ffx_sc\bin\FidelityFX_SC.exe'
 $scOut = Join-Path $fsr4 'dx12\x64\Release\ffx_sc_output'
 New-Item -ItemType Directory -Force -Path $scOut | Out-Null
 $inc = @('-I', (Join-Path $fx 'api\internal\dx12'), '-I', (Join-Path $fsr4 'dx12'), '-I', (Join-Path $fsr4 'include\gpu\fsr4'))
-$common = @('-deps=gcc', '-enable-16bit-types', '-HV', '2021', '-O3', '-T', 'cs_6_6', '-no-warnings', '-embed-arguments', '-reflection')
+$common = @('-print-arguments', '-deps=gcc', '-enable-16bit-types', '-HV', '2021', '-O3', '-T', 'cs_6_6', '-no-warnings', '-embed-arguments', '-reflection')
 $model = @('-DNUM_MODEL_CHANNELS=7', '-DRFM_CHANNELS=4', '-DFILTER_CHANNELS=4', '-DRFM_ACTIVATION=RfmActivation_Sigmoid', '-DNETWORK_DATA_TYPE=float16_t', '-DCHANNEL_ORDER=1', '-DWMMA_ENABLED=0')
 $presets = 'native', 'quality', 'balanced', 'performance', 'drs', 'ultraperf'
+# Los includes junto a cada shader (el compilador de AMD no siempre toma las carpetas -I en esta maquina):
+# pre/post_common y compania, y ml2code_runtime\..., copiados al lado de pre.hlsl / passes_*.hlsl.
+foreach ($q in $presets) {
+    $dir = Join-Path $fsr4 "internal\shaders\fsr4_model_v07_i8_$q"
+    Copy-Item -Path (Join-Path $fsr4 'include\gpu\fsr4\*') -Destination $dir -Force
+    Copy-Item -LiteralPath (Join-Path $fsr4 'dx12\ml2code_runtime') -Destination $dir -Recurse -Force
+}
 $jobs = @()
 foreach ($q in $presets) {
     $dir = Join-Path $fsr4 "internal\shaders\fsr4_model_v07_i8_$q"
