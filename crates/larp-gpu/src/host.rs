@@ -16610,6 +16610,8 @@ impl Host {
         // SAFETY: plain object creation for our window.
         unsafe {
             let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            // The system factory, before Streamline's proxy may replace it.
+            let system = factory.clone();
             // Adapted from readmet3xt-lab/Beer-by-Foxhound b001b2f (GPL-3.0-or-later).
             // Streamline's proxy may accept the association without forwarding it.
             #[cfg(windows)]
@@ -16674,6 +16676,13 @@ impl Host {
                 crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc)
             {
                 intel
+            } else if let Some(amd) = (!crate::xefg::on())
+                .then(|| crate::fsrfg::swap_chain(&system, &self.queues[crate::queues::GRAPHICS], hwnd, &desc))
+                .flatten()
+            {
+                // TodoVice 67 (`LARP_TV_FSR_SWAPCHAIN=1`): AMD's frame
+                // generation swap chain, made through the system factory.
+                amd
             } else {
                 factory
                     .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?

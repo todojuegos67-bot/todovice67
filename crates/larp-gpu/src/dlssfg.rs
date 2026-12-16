@@ -1770,6 +1770,11 @@ fn switch(
         if let Some(p) = presenting.as_mut() {
             // Show the last frame's own picture before the caller presents this one.
             p.catch_up(host);
+            // TodoVice 67: AMD's swap chain stops generating before the
+            // title's presents go the plain way (switch guard).
+            if let Some(feature) = p.feature.as_ref() {
+                feature.context.unlink_swap_chain();
+            }
         }
         drop_finished(presenting);
         forget_inputs();
@@ -1832,6 +1837,24 @@ pub(crate) fn present(
         return false;
     }
     let target = wanted();
+    // TodoVice 67: on AMD's swap chain (`LARP_TV_FSR_SWAPCHAIN=1`) Streamline
+    // has no proxy: DLSS-G cannot generate there.
+    if target.0 == Generator::Dlss && target.1 != 0 && crate::fsrfg::is_amd_swap_chain(swap_chain) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                "frame generation: DLSS-G asked on AMD's FSR swap chain (LARP_TV_FSR_SWAPCHAIN=1); not available \
+                 there, choose FSR frame generation (said once)"
+            );
+        }
+        let mut presenting = held(&PRESENTING);
+        if running() == Some(Generator::Fsr) {
+            switch(&mut presenting, host, swap_chain, (window, format), (Generator::Fsr, 0));
+        } else {
+            drop_finished(&mut presenting);
+        }
+        return false;
+    }
     // DLSS: Streamline generates, presents and paces.
     if target.0 == Generator::Dlss {
         {
@@ -1889,6 +1912,11 @@ pub(crate) fn present(
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
+        // TodoVice 67: AMD's swap chain generates nothing to a frame the
+        // context was not given.
+        if let Some(feature) = p.feature.as_ref() {
+            feature.context.pause_swap_chain();
+        }
         p.pace.reset();
         p.anew = true;
         p.earlier = None;
@@ -1938,7 +1966,9 @@ pub(crate) fn present(
     if p.refused == Some(wanted) {
         return aside(p, failed);
     }
-    let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
+    // TodoVice 67: AMD's swap chain generates into its own pictures.
+    let amd = crate::fsrfg::is_amd_swap_chain(&p.swap_chain);
+    let Some(pictures) = p.pictures_for(size, format, if amd { 0 } else { each as usize }, over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
@@ -1948,7 +1978,14 @@ pub(crate) fn present(
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
+    // The real time since the title's last present (frameTimeDelta).
     let frame_ms = p.step.as_secs_f32() * 1000.0;
+    if amd && feature.is_none() {
+        // A context made again: the old one off AMD's swap chain first.
+        if let Some(old) = p.feature.as_ref() {
+            old.context.unlink_swap_chain();
+        }
+    }
     let ran = p.run(host, |list| {
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
@@ -1985,7 +2022,9 @@ pub(crate) fn present(
                     .iter()
                     .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
                     .collect();
-                list.ResourceBarrier(&to_write);
+                if !to_write.is_empty() {
+                    list.ResourceBarrier(&to_write);
+                }
                 let [right, up, forward, position] = view.axes();
                 let frame = crate::fsrfg::Frame {
                     swap_chain,
@@ -2008,13 +2047,19 @@ pub(crate) fn present(
                     right,
                     forward,
                 };
-                failure = feature.context.generate(list, &frame).err();
+                failure = if amd {
+                    feature.context.prepare_for_swap_chain(list, &frame).err()
+                } else {
+                    feature.context.generate(list, &frame).err()
+                };
                 let to_show: Vec<_> = pictures
                     .generated
                     .iter()
                     .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
                     .collect();
-                list.ResourceBarrier(&to_show);
+                if !to_show.is_empty() {
+                    list.ResourceBarrier(&to_show);
+                }
             }
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
@@ -2055,6 +2100,10 @@ pub(crate) fn present(
                 give_up(generator, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
             }
         }
+        // TodoVice 67: AMD's swap chain generates nothing to it.
+        if amd && let Some(feature) = feature.as_ref() {
+            feature.context.pause_swap_chain();
+        }
         // The title's picture is in ours: shown from there, once.
         p.pace.reset();
         p.anew = true;
@@ -2067,6 +2116,16 @@ pub(crate) fn present(
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    if amd {
+        // TodoVice 67: the title's picture into AMD's swap chain's back
+        // buffer (with the planes and the panel over it) and presented there:
+        // its Present generates the frame before it and shows and paces
+        // both. Our pacer is bypassed: nothing waits.
+        p.pace.reset();
+        p.show(host, Shown::Kept);
+        AMD_PRESENTS.fetch_add(1, Relaxed);
+        return true;
+    }
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
     // TodoVice 67: the pictures at even steps of the title's median frame
@@ -2698,7 +2757,36 @@ fn pacer() {
 /// Last present of frame generation and the intervals since the report.
 static INTERVALS: Mutex<(Option<Instant>, Vec<f32>)> = Mutex::new((None, Vec::new()));
 
+/// TodoVice 67: the title's frames presented on AMD's swap chain with
+/// frame generation, and its present count at the last report.
+static AMD_PRESENTS: AtomicU64 = AtomicU64::new(0);
+static AMD_LAST_COUNT: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) fn report(frames: f64) {
+    if crate::fsrfg::amd_swap_chain_on() {
+        // Our intervals below are between the title's presents to AMD's
+        // swap chain; the pictures it shows are counted by DXGI.
+        // SAFETY: a live swap chain.
+        let count = held(&PRESENTING)
+            .as_ref()
+            .and_then(|p| unsafe { p.swap_chain.GetLastPresentCount() }.ok().map(u64::from));
+        let title = AMD_PRESENTS.swap(0, Relaxed);
+        match count {
+            Some(n) => {
+                let was = AMD_LAST_COUNT.swap(n, Relaxed);
+                tracing::info!(
+                    "  FSR FG: AMD swapchain on: {title} frames of the title given to it since the last report; \
+                     its present count {n} (+{} since the last report, as AMD's swap chain reports it); the \
+                     pacing line below is between the title's presents, not the pictures AMD shows",
+                    n.saturating_sub(was)
+                );
+            }
+            None => tracing::info!(
+                "  FSR FG: AMD swapchain on: {title} frames of the title given to it since the last report \
+                 (no present count from it)"
+            ),
+        }
+    }
     {
         let mut s = held(&INTERVALS);
         let mut v = std::mem::take(&mut s.1);
