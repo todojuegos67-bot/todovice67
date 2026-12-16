@@ -1013,10 +1013,19 @@ static HUD_LIST: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
 /// `LARP_HUDLESS_AT=<name part>`: the copy is taken right before the first
 /// draw each frame whose pixel program's name holds it (case ignored),
 /// instead of around the composite.
+const SCALEFORM: &str = "<scaleform>";
+
 fn hudless_at() -> Option<&'static str> {
     static AT: OnceLock<Option<String>> = OnceLock::new();
     AT.get_or_init(|| {
-        let at = std::env::var("LARP_HUDLESS_AT").ok().map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+        // TodoVice 67 (log 16/12: PS_Composite > PS_CopyDithering > FTexTGCxformEAlpha > FSolid > ...):
+        // el HUD es Scaleform (shaders F...) y se pinta tras PS_CopyDithering en la imagen final.
+        // Por defecto la copia se toma antes del primer shader de Scaleform; =composite: como antes.
+        let at = match std::env::var("LARP_HUDLESS_AT").ok().map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if v == "composite" => None,
+            Some(v) if !v.is_empty() => Some(v),
+            _ => Some(SCALEFORM.to_string()),
+        };
         if let Some(at) = &at {
             tracing::info!(at = %at, "TV_HUD: the picture before the HUD is copied before the first draw named like LARP_HUDLESS_AT");
         }
@@ -1099,7 +1108,13 @@ pub(crate) fn before_draw(list: &HostList, target: This, id: u32, rank: u8) {
             return;
         }
         let name = crate::tv_parpadeo::name(id);
-        if !name.to_ascii_lowercase().contains(at) {
+        let n = name.to_ascii_lowercase();
+        let es = if at == SCALEFORM {
+            ["ftex", "fsolid", "fvertex", "ftext", "fbatch", "fyuv", "fbox", "fcmatrix"].iter().any(|p| n.starts_with(p))
+        } else {
+            n.contains(at)
+        };
+        if !es {
             return;
         }
         if HUD_AT_FRAME.swap(frame, Relaxed) == frame {
