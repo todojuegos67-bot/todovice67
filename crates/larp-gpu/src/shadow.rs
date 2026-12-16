@@ -2141,6 +2141,127 @@ pub(crate) fn let_go_idle() {
         retire_idle,
     );
     tv_vram::note(shortened.get());
+    let_go_cold_buffers();
+}
+
+/// `LARP_TV_VRAM` (TodoVice, on by default): while the card's memory in use
+/// is past [`tv_vram::COLD_SOFT_PCT`] of its budget, the copies of title
+/// buffers in the card's memory nothing used for [`tv_vram::COLD_MS`] go
+/// out of the table (at most [`tv_vram::COLD_MOST`] a pass, a pass a second
+/// at most). Only a plain mirrored copy, whose truth is title memory, and
+/// only when
+/// - only the table holds it (no list not yet reset, no kept answer, no
+///   draw state's memo),
+/// - only the copy holds its card and PC buffers (no descriptor views them),
+/// - no shader write of a submission is waiting to be copied back
+///   (`pending`), no CPU change waits to go to the card or to be merged
+///   (`dirty`, `sent`), and it holds no final range.
+///
+/// Its next use makes it again from title memory, as a first use does,
+/// with [`tv_vram::may_remake`]'s limit per frame on the card.
+fn let_go_cold_buffers() {
+    if !tv_vram::enabled() || !tv_vram::pass_due() {
+        return;
+    }
+    let over = crate::cardmem::figures().is_some_and(|f| {
+        f.budget != 0 && u128::from(f.used) * 100 > u128::from(f.budget) * u128::from(tv_vram::COLD_SOFT_PCT)
+    });
+    // Why a cold copy on the card stays: [list, view, pending, other kind]
+    // (bytes on the card), and the candidates.
+    let mut skipped = [0u64; 4];
+    let mut candidates: Vec<((u64, usize), usize)> = Vec::new();
+    {
+        let map = buffers();
+        let mut taken = 0u64;
+        for (key, e) in map.iter() {
+            let Some(s) = &e.shadow else { continue };
+            let card = s.tv_medida().0;
+            if card == 0 || !crate::host::long_ago(s.used.load(Ordering::Relaxed), tv_vram::COLD_MS, tv_vram::COLD_FRAMES) {
+                continue;
+            }
+            match cold_buffer_stays(e, s) {
+                Some(why) => skipped[why] += card,
+                None if over && taken < tv_vram::COLD_MOST => {
+                    taken += card;
+                    candidates.push((*key, Arc::as_ptr(s) as usize));
+                }
+                None => {}
+            }
+        }
+    }
+    let mut gone: Vec<Arc<Shadow>> = Vec::new();
+    if !candidates.is_empty() {
+        let mut map = buffers_mut();
+        for (key, ptr) in candidates {
+            let Some(entry) = map.get_mut(&key) else { continue };
+            let same = entry.shadow.as_ref().is_some_and(|s| {
+                Arc::as_ptr(s) as usize == ptr
+                    && crate::host::long_ago(s.used.load(Ordering::Relaxed), tv_vram::COLD_MS, tv_vram::COLD_FRAMES)
+            });
+            if !same || cold_buffer_stays(entry, entry.shadow.as_ref().expect("checked")).is_some() {
+                continue;
+            }
+            let end = entry.end;
+            if let Some(s) = entry.shadow.take() {
+                // The buffer's copy changed (none now): views made of it are
+                // made again, as when a stale copy is replaced.
+                crate::descriptor::stage::changed(key.0, end);
+                gone.push(s);
+            }
+        }
+    }
+    let (count, bytes) = (gone.len() as u64, gone.iter().map(|s| s.tv_medida().0).sum::<u64>());
+    for s in gone {
+        tv_vram::let_go_cold(s.start);
+        crate::host::retire(s);
+    }
+    tv_vram::cold_line(count, bytes, skipped, over);
+}
+
+/// Why the cold copy `s` of the entry `e`, in the card's memory, may not
+/// go ([`let_go_cold_buffers`]): 0 a list or answer holds it, 1 a view
+/// holds one of its buffers, 2 bytes wait to go somewhere, 3 not a plain
+/// mirrored copy (memory the GPU owns, a taken buffer, a buffer object,
+/// pieces, the fed heap, a mapped one, a window). None: it may.
+fn cold_buffer_stays(e: &Entry, s: &Arc<Shadow>) -> Option<usize> {
+    let Some(card) = &s.card else { return Some(3) };
+    if e.taken
+        || e.object.is_some()
+        || s.window
+        || s.owned
+        || s.taken
+        || s.pieces
+        || s.fed
+        || s.mapped
+        || s.uploaded.is_some()
+        || s.readback.is_some()
+        || s.object_direct.is_some()
+        || s.lines.is_some()
+    {
+        return Some(3);
+    }
+    if Arc::strong_count(s) > 1 {
+        return Some(0);
+    }
+    if crate::host::references(&s.buffer) > 1 || crate::host::references(&card.staging) > 1 {
+        return Some(1);
+    }
+    if s.has_pending.load(Ordering::Acquire)
+        || card.has_dirty.load(Ordering::Acquire)
+        || card.has_sent.load(Ordering::Acquire)
+        || s.held.any()
+    {
+        return Some(2);
+    }
+    // The locks behind the hints, without waiting: one held is a use.
+    let quiet = s.pending.try_lock().is_ok_and(|p| p.is_empty())
+        && card.dirty.try_lock().is_ok_and(|d| d.is_empty())
+        && card.sent.try_lock().is_ok_and(|d| d.is_empty())
+        && card.before.try_lock().is_ok();
+    if !quiet {
+        return Some(2);
+    }
+    None
 }
 
 /// `LARP_TV_VRAM=1` (TodoVice): the copies of windows in the card's memory
@@ -2213,6 +2334,96 @@ mod tv_vram {
         REMAKE[1].fetch_sub(size, Relaxed);
         REMAKE[2].fetch_add(1, Relaxed);
         false
+    }
+
+    /// [`super::let_go_cold_buffers`]: the share of the card's budget in
+    /// use past which cold copies of title buffers go; how long a copy is
+    /// unused (and how many frames) to be cold; the most bytes let go in
+    /// one pass.
+    pub(super) const COLD_SOFT_PCT: u64 = 70;
+    pub(super) const COLD_MS: u64 = 30_000;
+    pub(super) const COLD_FRAMES: u64 = 4;
+    pub(super) const COLD_MOST: u64 = 256 << 20;
+
+    /// Whether a pass of cold buffers is due (one a second at most).
+    pub(super) fn pass_due() -> bool {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let now = clock_ms();
+        let last = LAST.load(Relaxed);
+        now.saturating_sub(last) >= 1_000 && LAST.compare_exchange(last, now, Relaxed, Relaxed).is_ok()
+    }
+
+    /// Starts of the title buffers whose copy went cold and is not made
+    /// again yet (for the count of copies made again), and whether any.
+    static GONE_COLD: std::sync::Mutex<Option<std::collections::HashSet<u64>>> = std::sync::Mutex::new(None);
+    static ANY_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// Let go: copies and bytes in all, copies and bytes in the last 30 s;
+    /// made again: copies and bytes in the last 30 s.
+    static COLD: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+    static LAST_COLD_LINE: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn let_go_cold(start: u64) {
+        let mut gone = GONE_COLD.lock().unwrap_or_else(|e| e.into_inner());
+        gone.get_or_insert_with(Default::default).insert(start);
+        ANY_GONE.store(true, Relaxed);
+        // The copies made again after this are limited per frame.
+        LAST_EARLY.store(clock_ms(), Relaxed);
+    }
+
+    /// A title buffer's copy at `start` of `len` bytes was made: counted if
+    /// it was one let go cold.
+    pub(super) fn made_again(start: u64, len: u64) {
+        if !ANY_GONE.load(Relaxed) {
+            return;
+        }
+        let mut gone = GONE_COLD.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(set) = gone.as_mut()
+            && set.remove(&start)
+        {
+            COLD[4].fetch_add(1, Relaxed);
+            COLD[5].fetch_add(len, Relaxed);
+            if set.is_empty() {
+                ANY_GONE.store(false, Relaxed);
+            }
+        }
+    }
+
+    /// After each pass: what it let go, and every 30 s the line.
+    pub(super) fn cold_line(count: u64, bytes: u64, skipped: [u64; 4], over: bool) {
+        COLD[0].fetch_add(count, Relaxed);
+        COLD[1].fetch_add(bytes, Relaxed);
+        COLD[2].fetch_add(count, Relaxed);
+        COLD[3].fetch_add(bytes, Relaxed);
+        let now = clock_ms();
+        let last = LAST_COLD_LINE.load(Relaxed);
+        if last == 0 {
+            LAST_COLD_LINE.store(now, Relaxed);
+            return;
+        }
+        if now.saturating_sub(last) < 30_000 || LAST_COLD_LINE.compare_exchange(last, now, Relaxed, Relaxed).is_err() {
+            return;
+        }
+        let f = crate::cardmem::figures();
+        let mb = |b: u64| b >> 20;
+        tracing::info!(
+            "TV_VRAM_FRIAS: copias de buffers frias (>{}s) liberadas 30s={} ({}MB), total={} ({}MB) | rehechas 30s={} ({}MB), aplazadas={} | frias que quedan MB: lista={} vista={} pendiente={} otro_tipo={} | card={}MB budget={}MB sobre_{}pct={}",
+            COLD_MS / 1000,
+            COLD[2].swap(0, Relaxed),
+            mb(COLD[3].swap(0, Relaxed)),
+            COLD[0].load(Relaxed),
+            mb(COLD[1].load(Relaxed)),
+            COLD[4].swap(0, Relaxed),
+            mb(COLD[5].swap(0, Relaxed)),
+            REMAKE[2].load(Relaxed),
+            mb(skipped[0]),
+            mb(skipped[1]),
+            mb(skipped[2]),
+            mb(skipped[3]),
+            f.map_or(0, |f| mb(f.used)),
+            f.map_or(0, |f| mb(f.budget)),
+            COLD_SOFT_PCT,
+            over,
+        );
     }
 
     /// Whether the card is past its target now (always false when off).
@@ -2435,9 +2646,18 @@ impl Shadow {
     /// as [`loose`] notes each ask, so that [`let_go_idle`] lets it go only
     /// after the idle time from its last use.
     pub(crate) fn used_again(&self) {
-        if self.window {
-            crate::host::note_used(&self.used);
-        }
+        // Title buffers' copies too (`LARP_TV_VRAM`: their last use says
+        // when a copy in the card's memory is cold, [`let_go_cold_buffers`]).
+        crate::host::note_used(&self.used);
+    }
+
+    /// TodoVice: a use of the copy by `who` on a path that does not pass
+    /// through [`Shadow::refresh`] (a list's batch of refreshes, a plain
+    /// hold): its last use and kind noted, as every other ask notes them.
+    #[inline]
+    pub(crate) fn tv_touch(&self, who: crate::askwhy::Who) {
+        crate::host::note_used(&self.used);
+        crate::tv_vram_medida::kind(&self.tv_kinds, who);
     }
 
     /// A use by `list` of `len` bytes at `address` of a copy it asked for
@@ -2479,7 +2699,7 @@ impl Shadow {
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         let _zone = larp_tracy::zone_fine!("mirror: refresh asked");
         self.place.asked(ask.who());
-        crate::tv_vram_medida::kind(&self.tv_kinds, ask.who());
+        self.tv_touch(ask.who());
         // The layer's card buffer: only held.
         if self.owned {
             self.owned_use(list, address, len, ask);
@@ -2524,6 +2744,7 @@ impl Shadow {
     /// an open lock is asked here, or follows an ask in the same list made
     /// while that lock was open (`crate::bufobj::opened`).
     pub(crate) fn owned_use(self: &Arc<Self>, list: &HostList, address: u64, asked: u64, ask: crate::askwhy::Ask) -> bool {
+        self.tv_touch(ask.who());
         let len = asked.min(self.start + self.len - address);
         let first = list.hold_copy(self);
         // A buffer object's copy: its truth is title memory, which is not
@@ -2563,7 +2784,7 @@ impl Shadow {
     pub(crate) fn refresh_exact(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         let _zone = larp_tracy::zone_fine!("mirror: exact refresh asked");
         self.place.asked(ask.who());
-        crate::tv_vram_medida::kind(&self.tv_kinds, ask.who());
+        self.tv_touch(ask.who());
         if self.owned {
             self.owned_use(list, address, len, ask);
             return;
@@ -5628,6 +5849,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
                     Some(_) if shadow.uploaded.is_some() => {}
                     _ => {
                         note_small(shadow);
+                        crate::host::note_used(&shadow.used);
                         return Ok(Some(shadow.clone()));
                     }
                 }
@@ -5767,6 +5989,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
             if copy.card.is_some() {
                 CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(copy));
             }
+            tv_vram::made_again(key.0, copy.len);
             crate::cardmem::placeline::note(copy);
             note_small(copy);
             return Ok(candidate);
