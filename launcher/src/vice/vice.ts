@@ -26,7 +26,7 @@ const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
 const modoF1 = location.hash === '#f1'
 const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
-  'Salir del juego': 'Quit game', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
+  'Salir del juego': 'Quit game', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
   'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Perfil base': 'Base profile',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
@@ -53,7 +53,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
   { id: 'reescalado', pestana: 'pantalla', titulo: 'Reescalado', filas: [
-    A('upscaler', 'Reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpening', 'Nitidez'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
+    A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
     L('dlssPreset', 'Modelo de DLSS', [['default', 'Predeterminado (K)'], ['M', 'M'], ['L', 'L'], ['K', 'K']]),
     A('ray_reconstruction', 'Ray Reconstruction'), A('neural_rendering', 'Neural Rendering (DLSS 5)'), A('neural_rendering_scale', 'Resolución de Neural Rendering'),
     A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal'), A('sharpen_intensity', 'Nitidez del juego'),
@@ -128,7 +128,7 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
     A('reflection_quality', 'Reflejos'), A('draw_scale', 'Distancia de dibujado'), A('motion_blur', 'Desenfoque de movimiento'),
   ] },
   { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'pantalla', filas: [
-    A('upscaler', 'Reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
+    A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez del reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
     A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (Reflex)'),
   ] },
 ]
@@ -137,6 +137,19 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
 const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shadow_quality', 'lighting_quality',
   'reflection_quality', 'volumetrics_quality', 'water_quality', 'particle_quality'] as const
 type Preset = { id: string; nombre: string; consola: string; nivel: string; texturas: string; distancia: string; densidad: string }
+// Ajustes que no se ven: cada preset los pone a la par (Ultra = todo en ultra, Alto = todo en alto...).
+const calidadesOcultas = ['global_illumination_quality', 'mirror_quality', 'subsurface_scatter_quality', 'tessellation',
+  'bvh_quality', 'decal_quality', 'fur_display_quality', 'hair_simulation_quality', 'texture_streaming_quality',
+  'ped_max_texture_quality', 'ped_prop_max_texture_quality', 'pom_quality', 'rt_directional_shadows', 'rt_local_shadows',
+  'shadow_alpha_shadow_quality', 'shadow_grass_shadows', 'shadow_soft_shadows', 'tree_quality', 'imposter_quality',
+  'vehicle_max_texture_quality', 'volumetrics_lighting_quality', 'water_lighting_quality', 'water_simulation_quality',
+  'water_surface_wave_sim_quality', 'water_tessellation_quality', 'weapon_max_texture_quality']
+const numerosOcultos: Record<string, Record<string, string>> = {
+  ultra: { water_reflection_res_x: '2048', water_reflection_res_y: '1024', vehicle_hd_count: '8', ssro_sample_count: '8', grass_lod: '1.5', lod_scale: '1.5' },
+  high: { water_reflection_res_x: '1024', water_reflection_res_y: '512', vehicle_hd_count: '6', ssro_sample_count: '4', grass_lod: '1', lod_scale: '1' },
+  medium: { water_reflection_res_x: '512', water_reflection_res_y: '256', vehicle_hd_count: '3', ssro_sample_count: '2', grass_lod: '0.75', lod_scale: '0.75' },
+  low: { water_reflection_res_x: '256', water_reflection_res_y: '128', vehicle_hd_count: '1', ssro_sample_count: '1', grass_lod: '0.5', lod_scale: '0.5' },
+}
 const presets: Preset[] = [
   { id: 'ultra', nombre: 'Ultra', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '100%', densidad: '100%' },
   { id: 'alto', nombre: 'Alto', consola: 'series-x', nivel: 'high', texturas: 'full', distancia: '90%', densidad: '85%' },
@@ -198,6 +211,15 @@ function filaHtml(f: Fila): string {
   }
   const def = s.defs.get(f.key)
   if (!def) return ''
+  if (f.key === 'upscaler_sharpening') {
+    // Deslizador: de "sin nitidez" a 1.0, el valor exacto que usa el reescalador (RCAS/CAS).
+    const ops = def.choices
+    const v = valor(f.key), i = Math.max(0, ops.indexOf(v === 'default' ? '0.3' : v))
+    const txt = (o: string) => o === 'off' ? (ingles ? 'Off' : 'Sin nitidez') : Math.round(Number(o) * 100) + ' %'
+    return `<label class="tv-fila tv-deslizador" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
+      <span class="tv-desl"><input type="range" data-ajuste-rango="${f.key}" min="0" max="${ops.length - 1}" step="1" value="${i}" data-ops="${esc(ops.join('|'))}">
+      <b class="tv-desl-v">${txt(ops[i])}</b></span></label>`
+  }
   const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles ? c : texto(c)] as [string, string])]
   return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
     <select data-ajuste="${f.key}">${opcionesSelect(valor(f.key), ops)}</select></label>`
@@ -252,10 +274,10 @@ async function buscarJuego(): Promise<boolean> {
 
 function presetActual(): string {
   for (const p of presets) {
-    if (lanzamiento('console') === p.consola && valor('texture_detail') === p.texturas && valor('draw_scale') === p.distancia &&
-      calidades.every(k => valor(k) === p.nivel)) return p.id
+    if (valor('texture_detail') === p.texturas && valor('draw_scale') === p.distancia && calidades.every(k => valor(k) === p.nivel)) return p.id
   }
-  return 'personalizado'
+  try { const g = localStorage.getItem('tv67.preset'); if (g && presets.some(p => p.id === g)) return g } catch { /* sesión */ }
+  return presets.find(p => p.nivel === valor('texture_quality'))?.id ?? 'alto'
 }
 
 function pintarF1(): void {
@@ -266,7 +288,7 @@ function pintarF1(): void {
   <aside class="tv-cajon tv-f1">
     <div class="tv-cajon-cab"><b>TodoVice 67 · ${trad('Opciones')}</b><button id="tv-f1-cerrar" aria-label="${trad('Cerrar (F1 / Esc)')}">✕</button></div>
     <label class="tv-fila tv-preset"><span>${trad('Preset gráfico')}</span>
-      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, trad(p.nombre)] as [string, string]), ['personalizado', trad('Personalizado')]])}</select></label>
+      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, trad(p.nombre)] as [string, string])])}</select></label>
     <nav class="tv-pestanas">${tabs.map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
     <div class="tv-cajon-cuerpo">
       ${gruposF1.filter(g => g.pestana === s.pestana).map(g => `<details class="tv-grupo" open><summary>${esc(trad(g.titulo))}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
@@ -299,7 +321,7 @@ function salirDelJuego(): void {
 
 // ---- Mando en F1: cruceta/stick para moverse y cambiar valores, LB/RB y LT/RT para las pestañas, A aceptar, B cerrar.
 function enfocables(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>('#tv-preset, .tv-cajon-cuerpo select, #tv-f1-salir')]
+  return [...document.querySelectorAll<HTMLElement>('#tv-preset, .tv-cajon-cuerpo select, .tv-cajon-cuerpo input[type=range], #tv-f1-salir')]
 }
 function marcarFoco(): void {
   const lista = enfocables()
@@ -317,6 +339,11 @@ function cambiarPestana(paso: number): void {
 }
 function moverValor(paso: number): void {
   const el = enfocables()[s.foco]
+  if (el instanceof HTMLInputElement && el.type === 'range') {
+    const v = Math.max(Number(el.min), Math.min(Number(el.max), Number(el.value) + paso))
+    if (String(v) !== el.value) { el.value = String(v); el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')) }
+    return
+  }
   if (!(el instanceof HTMLSelectElement)) return
   const n = el.options.length
   el.selectedIndex = (el.selectedIndex + paso + n) % n
@@ -372,7 +399,7 @@ function pintar(): void {
     <div class="tv-jugar-caja"><button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button></div>
     ${enMarcha ? '<button class="tv-parar" id="tv-parar">Detener</button>' : ''}
     <label class="tv-fila tv-preset"><span>Preset gráfico</span>
-      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string]), ['personalizado', 'Personalizado']])}</select></label>
+      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string])])}</select></label>
     <button class="tv-desplegar" id="tv-opciones" aria-expanded="false">Opciones <span>▾</span></button>
     <div class="tv-shaders" id="tv-shaders" hidden>
       <canvas class="tv-reloj" id="tv-reloj"></canvas>
@@ -549,12 +576,21 @@ function aplicarPreset(id: string): void {
   if (!p) return
   s.config.launch.console = p.consola
   const cambios: Values = { texture_detail: p.texturas, draw_scale: p.distancia, crowd_density: p.densidad, traffic_density: p.densidad, motion_blur: 'off', depth_of_field: 'off' }
-  for (const k of calidades) cambios[k] = p.nivel
-  void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso('Preset ' + p.nombre + ' aplicado.'); pintar() })
+  const vale = (k: string, v: string) => s.defs.get(k)?.choices.includes(v) ?? false
+  for (const k of [...calidades, ...calidadesOcultas]) if (vale(k, p.nivel)) cambios[k] = p.nivel
+  for (const [k, v] of Object.entries(numerosOcultos[p.nivel] ?? {})) if (vale(k, v)) cambios[k] = v
+  try { localStorage.setItem('tv67.preset', p.id) } catch { /* sesión */ }
+  void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Preset') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
     .catch(e => aviso(String(e), true))
 }
 
 function conectarFilas(): void {
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[data-ajuste-rango]')) {
+    const ops = (r.dataset.ops ?? '').split('|')
+    const etiqueta = () => { const v = ops[Number(r.value)]; const b = r.parentElement?.querySelector('.tv-desl-v'); if (b) b.textContent = v === 'off' ? (ingles ? 'Off' : 'Sin nitidez') : Math.round(Number(v) * 100) + ' %' }
+    r.oninput = etiqueta
+    r.onchange = () => { etiqueta(); void guardarAjustes({ [r.dataset.ajusteRango!]: ops[Number(r.value)] }).catch(e => aviso(String(e), true)) }
+  }
   for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-ajuste]')) {
     sel.onchange = () => void guardarAjustes({ [sel.dataset.ajuste!]: sel.value })
       .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })

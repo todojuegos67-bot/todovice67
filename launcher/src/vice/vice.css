@@ -215,3 +215,7 @@ html.tv-modo-f1 .tv-aviso { position: fixed; left: 50%; bottom: 6%; transform: t
   background: linear-gradient(90deg, rgba(255,60,110,.22), rgba(255,140,60,.18)); color: #ffd7df; font: inherit; font-weight: 700; cursor: pointer; transition: background .2s, transform .15s; }
 .tv-f1-salir:hover { background: linear-gradient(90deg, rgba(255,60,110,.4), rgba(255,140,60,.32)); }
 .tv-foco { outline: 2px solid #ffd166; outline-offset: 2px; border-radius: 10px; box-shadow: 0 0 18px rgba(255,209,102,.35); }
+
+.tv-desl { display: flex; align-items: center; gap: 10px; min-width: 170px; }
+.tv-desl input[type=range] { flex: 1; accent-color: #ff4fa3; }
+.tv-desl-v { min-width: 72px; text-align: right; color: #ffd166; font-weight: 700; }
