@@ -227,7 +227,12 @@ function filaHtml(f: Fila): string {
     const ops: [string, string][] = niveles.slice().reverse().map(n => [n, ingles ? n[0].toUpperCase() + n.slice(1) : texto(n)])
     const v = nivelDeGrupo(gruposGraf.find(g => g.key === f.key)!)
     // En PC solo niveles de PC; la opción de consola solo se ve (bloqueada) en los perfiles Xbox.
-    const lista: [string, string][] = esPc() ? ops : [['default', ingles ? 'Console (Xbox)' : 'Consola (Xbox)'], ...ops]
+    if (!esPc()) {
+      // Perfil Xbox: cada grupo dice solo la consola, sin niveles.
+      const xbox = presetActual() === 'series-s' ? 'Xbox Series S' : 'Xbox Series X'
+      return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}" disabled>${opcionesSelect('default', [['default', xbox]])}</select></label>`
+    }
+    const lista: [string, string][] = ops
     return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}" ${esPc() ? '' : 'disabled title="Solo en el perfil PC"'}>${opcionesSelect(v, lista)}</select></label>`
   }
   const def = s.defs.get(f.key)
@@ -850,6 +855,12 @@ async function iniciar(): Promise<void> {
     await guardarAjustes(quitar).catch(() => {})
     if (s.config.launch.console !== 'series-x') { s.config.launch.console = 'series-x'; await guardarConfig().catch(() => {}) }
     try { localStorage.setItem('tv67.defectos3', '1') } catch { /* sesión */ }
+  }
+  // Perfil Xbox: todo en valores de consola, sin excepción.
+  if (!esPc()) {
+    const cambios: Values = {}
+    for (const g of gruposGraf) if (nivelDeGrupo(g) !== 'default') Object.assign(cambios, comoConsola(g))
+    if (Object.keys(cambios).length) await guardarAjustes(cambios).catch(() => {})
   }
   // Perfil PC: ningún grupo puede quedar en valores de consola; los que lo estén pasan a Ultra.
   if (esPc()) {
