@@ -146,8 +146,11 @@ fn bucle() {
             if h.handle.is_null() {
                 continue;
             }
-            let (frames, _) = crate::stacks::frames_of(h.handle);
-            let Some(&hoja) = frames.first() else { continue };
+            // Only where the thread is (its instruction pointer), never its
+            // stack: unwinding a running thread at any instant read freed
+            // memory and closed the game once (16/12, ntdll+0x443c1).
+            let Some(hoja) = crate::stacks::pc_of(h.handle) else { continue };
+            let frames = [hoja];
             h.muestras += 1;
             *h.exacta.entry(locate(hoja as usize)).or_insert(0) += 1;
             // The innermost frame in the title's code: the function to read in Ghidra.

@@ -162,6 +162,22 @@ pub(crate) fn frames_of(thread: HANDLE) -> (Vec<u64>, (i32, i32)) {
     (frames, (info.priority, info.base_priority))
 }
 
+/// Where a thread is: its instruction pointer, read while it is suspended.
+pub(crate) fn pc_of(thread: HANDLE) -> Option<u64> {
+    // SAFETY: zeroed is a valid CONTEXT.
+    let mut context = Aligned(unsafe { std::mem::zeroed() });
+    context.0.ContextFlags = CONTEXT_FULL_AMD64;
+    // SAFETY: suspends, reads the registers of and resumes another thread.
+    unsafe {
+        if SuspendThread(thread) == u32::MAX {
+            return None;
+        }
+        let ok = GetThreadContext(thread, &mut context.0) != 0;
+        ResumeThread(thread);
+        ok.then_some(context.0.Rip)
+    }
+}
+
 fn start_of(thread: HANDLE) -> usize {
     let mut start = 0usize;
     // SAFETY: writes one pointer-sized start address.
