@@ -39,7 +39,10 @@ const gruposGraf: GrupoGrafico[] = [
   { key: 'g_agua', nombre: 'Agua', calidades: ['water_quality', 'water_lighting_quality', 'water_simulation_quality', 'water_surface_wave_sim_quality', 'water_tessellation_quality'] },
   { key: 'g_vegetacion', nombre: 'Vegetación y detalle', calidades: ['tree_quality', 'tessellation', 'pom_quality', 'decal_quality', 'imposter_quality', 'fur_display_quality', 'hair_simulation_quality'] },
   { key: 'g_distancia', nombre: 'Distancia y población', calidades: [],
-    numeros: { draw_scale: { ultra: '100%', high: '90%', medium: '80%', low: '70%' },
+    // Ultra de verdad: más allá de la consola (100 % = Series X). Hierba y objetos lejanos
+    // con más detalle para que la vegetación no aparezca de golpe.
+    numeros: { draw_scale: { ultra: '125%', high: '100%', medium: '80%', low: '70%' },
+      lod_scale: { ultra: '1.5', high: '1', medium: '1', low: '0.75' }, grass_lod: { ultra: '1.5', high: '1', medium: '1', low: '0.75' },
       crowd_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' }, traffic_density: { ultra: '100%', high: '85%', medium: '65%', low: '50%' } } },
   { key: 'g_rt', nombre: 'Ray tracing', calidades: ['bvh_quality', 'rt_directional_shadows', 'rt_local_shadows'] },
 ]
@@ -623,7 +626,7 @@ function cambiosDeGrupo(g: GrupoGrafico, n: Nivel): Values {
   const numeros = Object.entries(g.numeros ?? {})
   numeros.forEach(([k, por], i) => {
     const principal = g.calidades.length === 0 ? i === 0 || k.endsWith('_density') : false
-    if (ocultosAlJuego && !principal) cambios[k] = 'default'
+    if (ocultosAlJuego && !principal && !/lod/.test(k)) cambios[k] = 'default'
     else if (vale(k, por[n])) cambios[k] = por[n]
   })
   return cambios
