@@ -68,7 +68,6 @@ const trad = (es: string) => (ingles ? EN[es] ?? es : es)
 type Pestana = 'graficos' | 'pantalla' | 'teclado' | 'juego' | 'avanzado'
 const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[] = [
   { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
-    L('console', 'Perfil base', [['series-s', 'Series S (ligero)'], ['series-x', 'Series X (calidad)']]),
     ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
     L('anisotropy', 'Filtrado de texturas (al arrancar)', [['0', 'Como el juego'], ['4', 'Anisotrópico x4'], ['8', 'Anisotrópico x8'], ['16', 'Anisotrópico x16']]),
     L('mipBias', 'Texturas extra nítidas (al arrancar)', [['', 'No'], ['-0.5', 'Nítidas'], ['-1', 'Extra nítidas']]),
@@ -89,7 +88,6 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     A('frame_warp', 'Reflex 2 Frame Warp'), A('frame_warp_reach', 'Alcance de Frame Warp'), L('useMfgUnlocker', 'Desbloqueo multi-FG (RTX 40)', SN),
   ] },
   { id: 'calidad', titulo: 'Opciones gráficas del juego', filas: [
-    L('console', 'Perfil base', [['series-s', 'Series S (ligero)'], ['series-x', 'Series X (calidad)']]),
     A('graphics_quality_preset', 'Preset interno del juego'), A('lighting_quality', 'Iluminación'), A('global_illumination_quality', 'Iluminación global'),
     A('reflection_quality', 'Reflejos'), A('mirror_quality', 'Espejos'), A('volumetrics_quality', 'Volumétricos'), A('volumetrics_lighting_quality', 'Luz volumétrica'),
     A('volumetrics_raymarch_resolution_unclamped', 'Volumétricos a resolución completa'), A('particle_quality', 'Partículas'), A('decal_quality', 'Calcomanías'),
@@ -164,11 +162,12 @@ const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shado
 type Preset = { id: string; nombre: string; consola: string; nivel: string; texturas: string; distancia: string; densidad: string }
 // Ultra (PC) = por encima de la Series X. Xbox Series X / S = todo como en la consola.
 // Si se toca cualquier grupo, el preset pasa a Personalizado.
+// Perfil base: PC (Ultra al entrar, el único con calidad editable), o Xbox Series X / S
+// (todo como la consola, sin tocar).
 const presets: Preset[] = [
-  { id: 'ultra', nombre: 'Ultra (PC)', consola: '', nivel: 'ultra', texturas: 'full', distancia: '125%', densidad: '100%' },
+  { id: 'pc', nombre: 'PC', consola: 'series-x', nivel: 'ultra', texturas: 'full', distancia: '125%', densidad: '100%' },
   { id: 'series-x', nombre: 'Xbox Series X', consola: 'series-x', nivel: 'default', texturas: 'full', distancia: '100%', densidad: '100%' },
   { id: 'series-s', nombre: 'Xbox Series S', consola: 'series-s', nivel: 'default', texturas: 'full', distancia: '100%', densidad: '100%' },
-  { id: 'personalizado', nombre: 'Personalizado', consola: '', nivel: '', texturas: '', distancia: '', densidad: '' },
 ]
 
 const textos: Record<string, string> = {
@@ -227,7 +226,7 @@ function filaHtml(f: Fila): string {
     const ops: [string, string][] = niveles.slice().reverse().map(n => [n, ingles ? n[0].toUpperCase() + n.slice(1) : texto(n)])
     const v = nivelDeGrupo(gruposGraf.find(g => g.key === f.key)!)
     const lista: [string, string][] = [['default', ingles ? 'Console (Xbox)' : 'Consola (Xbox)'], ...ops]
-    return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}">${opcionesSelect(v, lista)}</select></label>`
+    return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}" ${esPc() ? '' : 'disabled title="Solo en el perfil PC"'}>${opcionesSelect(v, lista)}</select></label>`
   }
   const def = s.defs.get(f.key)
   if (!def) return ''
@@ -300,11 +299,12 @@ async function buscarJuego(): Promise<boolean> {
 }
 
 function presetActual(): string {
-  const ns = gruposGraf.map(nivelDeGrupo)
-  if (ns.every(n => n === 'ultra')) return 'ultra'
-  if (ns.every(n => n === 'default')) return s.config.launch.console === 'series-s' ? 'series-s' : 'series-x'
-  return 'personalizado'
+  let g: string | null = null
+  try { g = localStorage.getItem('tv67.perfil') } catch { /* sesión */ }
+  if (g === 'pc' || g === 'series-x' || g === 'series-s') return g
+  return 'pc'
 }
+const esPc = () => presetActual() === 'pc'
 
 function pintarF1(): void {
   const app = document.getElementById('app')!
@@ -313,7 +313,7 @@ function pintarF1(): void {
   app.innerHTML = `<div class="tv-f1-velo"></div>
   <aside class="tv-cajon tv-f1">
     <div class="tv-cajon-cab"><b>TodoVice 67 · ${trad('Opciones')}</b><button id="tv-f1-cerrar" aria-label="${trad('Cerrar (F1 / Esc)')}">✕</button></div>
-    <label class="tv-fila tv-preset"><span>${trad('Preset gráfico')}</span>
+    <label class="tv-fila tv-preset"><span>${trad('Perfil base')}</span>
       <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, trad(p.nombre)] as [string, string])])}</select></label>
     <nav class="tv-pestanas">${tabs.map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
     <div class="tv-cajon-cuerpo">
@@ -424,7 +424,7 @@ function pintar(): void {
   <section class="tv-panel">
     <div class="tv-jugar-caja"><button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button></div>
     ${enMarcha ? '<button class="tv-parar" id="tv-parar">Detener</button>' : ''}
-    <label class="tv-fila tv-preset"><span>Preset gráfico</span>
+    <label class="tv-fila tv-preset"><span>Perfil base</span>
       <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string])])}</select></label>
     <button class="tv-desplegar" id="tv-opciones" aria-expanded="false">Opciones <span>▾</span></button>
     <div class="tv-shaders" id="tv-shaders" hidden>
@@ -557,7 +557,7 @@ function estadoMetricas(): EstadoJuego {
   if (!s.metricas.reescalador) s.metricas.reescalador = s.metricas.fallo || (up === 'dlss' ? 'DLSS' : up === 'fsr' ? 'FSR' : up === 'xess' ? 'XeSS' : '')
   if (!s.metricas.modo && md && md !== 'default') s.metricas.modo = modosAjuste[md] ?? md
   if (!s.metricas.salida && s.config.launch.resolution) s.metricas.salida = String(s.config.launch.resolution)
-  s.metricas.perfil = s.config.launch.console === 'series-x' ? 'Perfil Series X' : 'Perfil Series S'
+  s.metricas.perfil = esPc() ? 'Perfil PC' : s.config.launch.console === 'series-x' ? 'Perfil Xbox Series X' : 'Perfil Xbox Series S'
   return s.metricas
 }
 
@@ -655,8 +655,8 @@ function aplicarPreset(id: string): void {
   if (p.consola) s.config.launch.console = p.consola
   const cambios: Values = { motion_blur: 'off', depth_of_field: 'off' }
   for (const g of gruposGraf) Object.assign(cambios, p.nivel === 'default' ? comoConsola(g) : cambiosDeGrupo(g, p.nivel as Nivel))
-  try { localStorage.setItem('tv67.preset', p.id) } catch { /* sesión */ }
-  void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Preset') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
+  try { localStorage.setItem('tv67.perfil', p.id) } catch { /* sesión */ }
+  void Promise.all([guardarConfig(), guardarAjustes(cambios)]).then(() => { aviso(trad('Perfil base') + ' ' + trad(p.nombre) + ' ' + trad('aplicado') + '.'); pintar() })
     .catch(e => aviso(String(e), true))
 }
 
