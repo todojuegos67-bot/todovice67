@@ -159,6 +159,9 @@ foreach ($job in $jobs) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $env:ComSpec
     $psi.Arguments = '/d /c "' + '"' + $sc + '" ' + $argLine + ' > "' + $log + '" 2>&1"'
+    # El compilador de AMD resuelve los includes respecto a la carpeta actual (fs::relative):
+    # si esta en otra unidad (E:) y el SDK en C:, no encuentra nada. Se lanza desde la carpeta del shader.
+    $psi.WorkingDirectory = Split-Path -Parent ([string]$job[-1])
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
