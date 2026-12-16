@@ -93,6 +93,17 @@ mod win {
     }
 
     /// Vigila F8 mientras el juego está en marcha y muestra u oculta el panel.
+    /// View + Menu pulsados a la vez en cualquier mando XInput (0..3).
+    fn mando_f1() -> bool {
+        use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+        (0..4).any(|i| {
+            let mut estado = XINPUT_STATE::default();
+            // SAFETY: solo lee el estado del mando en una estructura nuestra.
+            unsafe { XInputGetState(i, &mut estado) } == 0
+                && estado.Gamepad.wButtons.0 & 0x0030 == 0x0030 // START | BACK
+        })
+    }
+
     pub fn vigilar_teclas(app: tauri::AppHandle) {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
         std::thread::spawn(move || {
@@ -100,7 +111,8 @@ mod win {
             loop {
                 // SAFETY: solo leen el estado de una tecla.
                 let f8 = unsafe { GetAsyncKeyState(0x77 /* VK_F8 */) } as u16 & 0x8000 != 0;
-                let f1 = unsafe { GetAsyncKeyState(0x70 /* VK_F1 */) } as u16 & 0x8000 != 0;
+                // F1, o en el mando View + Menu (Select + Start) a la vez.
+                let f1 = unsafe { GetAsyncKeyState(0x70 /* VK_F1 */) } as u16 & 0x8000 != 0 || mando_f1();
                 let juego = super::JUEGO.load(std::sync::atomic::Ordering::Relaxed);
                 if f8 && !antes8 && juego {
                     let visible = !super::VISIBLE.load(std::sync::atomic::Ordering::Relaxed);

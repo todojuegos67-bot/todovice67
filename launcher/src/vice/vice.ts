@@ -26,6 +26,7 @@ const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
 const modoF1 = location.hash === '#f1'
 const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
+  'Salir del juego': 'Quit game', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
   'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Perfil base': 'Base profile',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
@@ -165,7 +166,9 @@ const s = {
   aviso: '',
   abriendo: false,
   pestana: 'graficos' as Pestana,
-  metricas: { fps: 0, ms: 0, render: '', salida: '', reescalador: '', modo: '', modelo: '', fg: '', perfil: '' } as EstadoJuego,
+  metricas: { fps: 0, ms: 0, render: '', salida: '', reescalador: '', modo: '', modelo: '', fg: '', perfil: '', generados: 0 } as EstadoJuego,
+  foco: 0,
+  salirPendiente: false,
   actualizacion: undefined as UpdateInfo | undefined,
   progresoAct: undefined as UpdateProgress | undefined,
 }
@@ -269,7 +272,8 @@ function pintarF1(): void {
       ${gruposF1.filter(g => g.pestana === s.pestana).map(g => `<details class="tv-grupo" open><summary>${esc(trad(g.titulo))}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
       ${s.pestana === 'teclado' ? tecladoHtml().replace('<details class="tv-grupo">', '<details class="tv-grupo" open>') : ''}
     </div>
-    <div class="tv-f1-pie">${trad('Se aplica al momento')} · F1 / Esc</div>
+    <button class="tv-f1-salir" id="tv-f1-salir">${s.salirPendiente ? trad('Pulsa otra vez para salir del juego') : trad('Salir del juego')}</button>
+    <div class="tv-f1-pie">${trad('Se aplica al momento')} · F1 / Esc · ${trad('Mando')}: ✚ ${trad('mover')} · LB/RB ${trad('pestañas')} · B ${trad('cerrar')}</div>
   </aside>
   <div class="tv-aviso" id="tv-aviso" hidden></div>`
   const cerrar = () => void invoke('menu_f1', { visible: false })
@@ -277,7 +281,73 @@ function pintarF1(): void {
   document.querySelector<HTMLElement>('.tv-f1-velo')!.onclick = cerrar
   $<HTMLSelectElement>('tv-preset')!.onchange = e => aplicarPreset((e.target as HTMLSelectElement).value)
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-pestana]')) b.onclick = () => { s.pestana = b.dataset.pestana as Pestana; pintarF1() }
+  $('tv-f1-salir')!.onclick = salirDelJuego
   conectarFilas()
+  marcarFoco()
+}
+
+// Salir del juego desde F1: hay que confirmarlo pulsando otra vez (en 4 s).
+function salirDelJuego(): void {
+  if (!s.salirPendiente) {
+    s.salirPendiente = true; pintarF1()
+    window.setTimeout(() => { if (s.salirPendiente) { s.salirPendiente = false; pintarF1() } }, 4000)
+    return
+  }
+  s.salirPendiente = false
+  void invoke('stop_process').finally(() => void invoke('menu_f1', { visible: false }))
+}
+
+// ---- Mando en F1: cruceta/stick para moverse y cambiar valores, LB/RB y LT/RT para las pestañas, A aceptar, B cerrar.
+function enfocables(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('#tv-preset, .tv-cajon-cuerpo select, #tv-f1-salir')]
+}
+function marcarFoco(): void {
+  const lista = enfocables()
+  if (!lista.length) return
+  s.foco = Math.max(0, Math.min(s.foco, lista.length - 1))
+  for (const e of lista) e.closest('.tv-fila, .tv-f1-salir')?.classList.remove('tv-foco')
+  const el = lista[s.foco]
+  el.closest('.tv-fila, .tv-f1-salir')?.classList.add('tv-foco')
+  el.scrollIntoView({ block: 'nearest' })
+}
+function cambiarPestana(paso: number): void {
+  const ids: Pestana[] = ['graficos', 'pantalla', 'teclado']
+  const i = Math.max(0, ids.indexOf(s.pestana))
+  s.pestana = ids[(i + paso + ids.length) % ids.length]; s.foco = 0; pintarF1()
+}
+function moverValor(paso: number): void {
+  const el = enfocables()[s.foco]
+  if (!(el instanceof HTMLSelectElement)) return
+  const n = el.options.length
+  el.selectedIndex = (el.selectedIndex + paso + n) % n
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+function vigilarMando(): void {
+  const antes: Record<string, number> = {}
+  const pulsado = (clave: string, ahora: boolean, repetir = false): boolean => {
+    const t = performance.now(), desde = antes[clave] ?? 0
+    if (!ahora) { delete antes[clave]; return false }
+    if (!desde) { antes[clave] = t; return true }
+    if (repetir && t - desde > 380) { antes[clave] = t - 240; return true }
+    return false
+  }
+  const paso = (): void => {
+    const pad = [...(navigator.getGamepads?.() ?? [])].find(p => p && p.connected)
+    if (pad && document.hasFocus()) {
+      const b = (i: number) => !!pad.buttons[i]?.pressed
+      const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0
+      if (pulsado('arriba', b(12) || ay < -0.6, true)) { s.foco--; marcarFoco() }
+      if (pulsado('abajo', b(13) || ay > 0.6, true)) { s.foco++; marcarFoco() }
+      if (pulsado('izq', b(14) || ax < -0.6, true)) moverValor(-1)
+      if (pulsado('der', b(15) || ax > 0.6, true)) moverValor(1)
+      if (pulsado('lb', b(4) || b(6))) cambiarPestana(-1)
+      if (pulsado('rb', b(5) || b(7))) cambiarPestana(1)
+      if (pulsado('a', b(0))) { const el = enfocables()[s.foco]; if (el instanceof HTMLSelectElement) moverValor(1); else el?.click() }
+      if (pulsado('b', b(1))) void invoke('menu_f1', { visible: false })
+    }
+    requestAnimationFrame(paso)
+  }
+  requestAnimationFrame(paso)
 }
 
 function pintar(): void {
@@ -400,6 +470,10 @@ function leerMetricas(texto: string): boolean {
   let cambio = false
   const f = /([0-9.]+) fps, ([0-9.]+) ms\/frame/.exec(texto)
   if (f) { m.fps = Number(f[1]); m.ms = Number(f[2]); cambio = true }
+  // Frame generation: cuántos fotogramas inventa por cada fotograma real del juego.
+  const g = /frame generation: on, (\d+) generated to each frame/.exec(texto)
+  if (g) { m.generados = Number(g[1]); cambio = true }
+  if (/frame generation: off|frame generation is off for the rest/.test(texto)) { m.generados = 0; cambio = true }
   const d = /DLSS: feature made render=(\d+)x(\d+) output=(\d+)x(\d+) perf_quality=(\d)(?: preset="(\w)")?/.exec(texto)
   if (d) {
     m.reescalador = 'DLSS'; m.render = `${d[2]}p`; m.salida = `${d[4]}p`; m.modo = modosDlss[d[5]] ?? ''
@@ -541,6 +615,7 @@ async function iniciar(): Promise<void> {
   if (modoF1) {
     document.documentElement.classList.add('tv-modo-f1')
     window.addEventListener('keydown', e => { if (e.key === 'Escape') void invoke('menu_f1', { visible: false }) })
+    vigilarMando()
   }
   if (!modoF1) document.body.classList.add('tv-inicio')
   window.setTimeout(() => document.body.classList.remove('tv-inicio'), 1600)

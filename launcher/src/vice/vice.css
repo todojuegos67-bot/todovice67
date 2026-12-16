@@ -209,3 +209,9 @@ html.tv-modo-f1, html.tv-modo-f1 body, html.tv-modo-f1 #app { background: transp
 .tv-f1 .tv-preset { margin: 10px 12px 0; }
 .tv-f1-pie { padding: 8px 14px 12px; font-size: 12px; color: var(--tv-suave); text-align: center; opacity: .8; }
 html.tv-modo-f1 .tv-aviso { position: fixed; left: 50%; bottom: 6%; transform: translateX(-50%); }
+
+/* F1: salir del juego y foco del mando */
+.tv-f1-salir { display: block; margin: 10px 14px 0; width: calc(100% - 28px); padding: 10px; border-radius: 10px; border: 1px solid rgba(255,90,120,.5);
+  background: linear-gradient(90deg, rgba(255,60,110,.22), rgba(255,140,60,.18)); color: #ffd7df; font: inherit; font-weight: 700; cursor: pointer; transition: background .2s, transform .15s; }
+.tv-f1-salir:hover { background: linear-gradient(90deg, rgba(255,60,110,.4), rgba(255,140,60,.32)); }
+.tv-foco { outline: 2px solid #ffd166; outline-offset: 2px; border-radius: 10px; box-shadow: 0 0 18px rgba(255,209,102,.35); }
