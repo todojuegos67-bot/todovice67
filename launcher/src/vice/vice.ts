@@ -269,7 +269,7 @@ function filaHtml(f: Fila): string {
   }
   const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles && c !== 'fsr' ? c : texto(c)] as [string, string])]
   return `<label class="tv-fila" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
-    <select data-ajuste="${f.key}" ${DETALLE_PC.has(f.key) && !esPc() ? 'disabled title="Solo en el perfil PC"' : ''}>${opcionesSelect(valor(f.key), ops)}</select></label>`
+    <select data-ajuste="${f.key}" ${DETALLE_PC.has(f.key) && !LIBRES_XBOX.has(f.key) && !esPc() ? 'disabled title="Solo en el perfil PC"' : ''}>${opcionesSelect(valor(f.key), ops)}</select></label>`
 }
 
 function tecladoHtml(): string {
@@ -327,6 +327,8 @@ function presetActual(): string {
   return s.config.launch.console === 'series-s' ? 'series-s' : 'series-x'
 }
 const esPc = () => presetActual() === 'pc'
+// Nitidez: también se pueden tocar con perfil Xbox (no forman parte de los grupos de calidad).
+const LIBRES_XBOX = new Set(['texture_detail', 'tex_lod_scale_global', 'tex_lod_scale_lod', 'water_reflection_ssr'])
 const DETALLE_PC = new Set(['draw_scale', 'crowd_density', 'traffic_density', 'texture_detail', 'tessellation', 'shadow_soft_shadows', 'shadow_grass_shadows', 'pom_quality', 'subsurface_scatter_quality', 'particle_quality', 'mirror_quality', 'depth_of_field', 'motion_blur', 'vignette', 'heat_haze', 'tex_lod_scale_global', 'tex_lod_scale_lod', 'imposter_quality', 'water_quality', 'water_reflection_ssr', 'water_tessellation_quality'])
 // Solo en el perfil PC: un nivel para todo (Ultra, Alto, Medio, Bajo); luego cada grupo se puede afinar.
 function nivelPc(): string {

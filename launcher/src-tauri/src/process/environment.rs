@@ -440,7 +440,10 @@ pub(super) fn build(
     );
     // TodoVice 67: "Antilag Ultra" (límite 1): el núcleo limita solo los FPS al refresco del monitor
     // (−3 %, contando los fotogramas que inventa la frame gen), para G-Sync sin cola ni Reflex.
-    if launch.fps_limit == 1 {
+    // Con la frame gen de AMD y sin límite elegido, Antilag Ultra se pone solo (en NVIDIA Reflex no la sincroniza).
+    let fg_amd = saved_settings.get("frame_generator").map(String::as_str) == Some("fsr")
+        && !matches!(saved_settings.get("frame_generation").map(String::as_str), None | Some("off"));
+    if launch.fps_limit == 1 || (launch.fps_limit == 0 && fg_amd) {
         child.env("LARP_TV_ANTILAG", "1");
     }
     if launch.hide_pipeline_banner {
