@@ -120,6 +120,13 @@ impl FrameClock {
     }
 
     fn restart(&mut self, interval: Duration) {
+        BASE_NS.store(interval.as_nanos() as u64, Ordering::Relaxed);
+        self.restart_at(interval);
+    }
+
+    /// As [`Self::restart`], without changing the interval the title or
+    /// the settings asked for (Antilag Ultra lengthens it on its own).
+    fn restart_at(&mut self, interval: Duration) {
         // A new interval starts from now, after the last tick handed out.
         let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
         self.timer = Some(Clock { start: Instant::now(), interval, first });
@@ -216,6 +223,46 @@ pub fn current() -> u64 {
 
 /// Per event kind (origin, vblank, flip and later kinds): the last tick a
 /// wait for it ended on.
+/// The interval the title or the settings asked for last (ns).
+static BASE_NS: AtomicU64 = AtomicU64::new(0);
+
+/// TodoVice 67, Antilag Ultra (`LARP_TV_ANTILAG=1`, the launcher's option for
+/// NVIDIA cards with AMD frame generation): the title's frames are capped so
+/// that what is shown (its frames times the frame generation's) stays 3 %
+/// under the monitor's refresh. With G-Sync the pictures then never queue
+/// for the display: less latency and an even rhythm, without Reflex.
+fn antilag(clock: &mut FrameClock) {
+    static ON: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let refresh = *ON.get_or_init(|| {
+        let on = std::env::var("LARP_TV_ANTILAG").is_ok_and(|v| v != "0");
+        if !on {
+            return None;
+        }
+        let hz = refresh_hz();
+        tracing::info!(refresh_hz = hz, "Antilag Ultra: on, shown frames capped 3 % under the refresh");
+        Some(hz)
+    });
+    let Some(hz) = refresh else { return };
+    let each = u64::from(crate::dlssfg::generated_each()) + 1;
+    let shown = f64::from(hz) * 0.97;
+    let want = Duration::from_secs_f64(each as f64 / shown.max(1.0));
+    let base = Duration::from_nanos(BASE_NS.load(Ordering::Relaxed));
+    let eff = base.max(want);
+    let now = clock.timer.as_ref().map(|t| t.interval);
+    if now.is_none_or(|i| (i.as_nanos() as i128 - eff.as_nanos() as i128).abs() * 50 > eff.as_nanos() as i128) {
+        clock.restart_at(eff);
+    }
+}
+
+/// The primary display's refresh rate (Hz); 60 where it is not known.
+fn refresh_hz() -> u32 {
+    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    // SAFETY: the current mode of the primary display into a sized struct.
+    let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool();
+    if ok && mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency } else { 60 }
+}
+
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 fn last(kind: u32) -> &'static AtomicU64 {
@@ -227,6 +274,7 @@ fn last(kind: u32) -> &'static AtomicU64 {
 /// let the next one end on the same tick), and how long until it.
 fn next_tick(kind: u32) -> (u64, Duration) {
     let mut clock = clock();
+    antilag(&mut clock);
     let c = clock.timer.get_or_insert_with(|| Clock {
         start: Instant::now(),
         interval: SIXTIETH,

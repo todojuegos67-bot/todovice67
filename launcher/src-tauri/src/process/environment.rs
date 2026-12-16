@@ -436,8 +436,13 @@ pub(super) fn build(
     // TodoVice 67: FPS desbloqueados por defecto (el juego trae 30/60). 0 = sin límite (1000).
     child.env(
         "LARP_FRAME_RATE",
-        if launch.fps_limit == 0 { "1000".to_owned() } else { launch.fps_limit.clamp(20, 1000).to_string() },
+        if launch.fps_limit <= 1 { "1000".to_owned() } else { launch.fps_limit.clamp(20, 1000).to_string() },
     );
+    // TodoVice 67: "Antilag Ultra" (límite 1): el núcleo limita solo los FPS al refresco del monitor
+    // (−3 %, contando los fotogramas que inventa la frame gen), para G-Sync sin cola ni Reflex.
+    if launch.fps_limit == 1 {
+        child.env("LARP_TV_ANTILAG", "1");
+    }
     if launch.hide_pipeline_banner {
         child.env("LARP_HIDE_PIPELINE_BANNER", "1");
     }

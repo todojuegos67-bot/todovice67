@@ -84,7 +84,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     A('motion_blur', 'Desenfoque de movimiento'), A('vignette', 'Viñeta'), A('heat_haze', 'Distorsión del calor'),
   ] },
   { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
-    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Ilimitado'], ['30', '30'], ['40', '40'], ['60', '60'], ['90', '90'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
+    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Ilimitado'], ['1', 'Antilag Ultra (G-Sync, auto)'], ['30', '30'], ['40', '40'], ['60', '60'], ['90', '90'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
     L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
