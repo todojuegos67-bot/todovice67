@@ -917,6 +917,7 @@ pub fn set_levels(handle: u64, first: u32) {
         }
         let Ok(r) = record_in(&mut m.slots, handle) else { return };
         add(if first < r.target { GROWN } else { SHRUNK }, 1);
+        crate::tv_parpadeo::layer_event(crate::tv_parpadeo::Ev::Mips);
         let new = level_delta(r, first);
         open_change(&mut m.store, r, first, new);
     });

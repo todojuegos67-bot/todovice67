@@ -2366,6 +2366,7 @@ mod tv_vram {
         let mut gone = GONE_COLD.lock().unwrap_or_else(|e| e.into_inner());
         gone.get_or_insert_with(Default::default).insert(start);
         ANY_GONE.store(true, Relaxed);
+        crate::tv_parpadeo::layer_event(crate::tv_parpadeo::Ev::LetGo);
         // The copies made again after this are limited per frame.
         LAST_EARLY.store(clock_ms(), Relaxed);
     }
@@ -2545,6 +2546,7 @@ fn let_go_idle_with<T>(
             .collect()
     };
     if !gone.is_empty() {
+        crate::tv_parpadeo::layer_event(crate::tv_parpadeo::Ev::LetGo);
         retire(gone);
     }
     // Periodically reap dropped Weak<Shadow> entries from CARDED even when

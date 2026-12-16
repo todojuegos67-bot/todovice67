@@ -112,6 +112,7 @@ pub(crate) fn enqueue(device: &ID3D12Device, resource: &ID3D12Resource) -> bool 
         return false;
     }
     f.value = value;
+    crate::tv_parpadeo::layer_event(crate::tv_parpadeo::Ev::Residency);
     p.pending.push(Pending {
         resource: resource.clone(),
         fence: f.fence,

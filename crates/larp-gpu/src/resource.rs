@@ -1914,6 +1914,7 @@ impl HostTexture {
         // SAFETY: a plain query on a live resource.
         let desc = unsafe { texture.GetDesc() };
         let bytes = host_bytes(desc);
+        crate::tv_parpadeo::texture_made(desc.Width, desc.Height, desc.Format.0);
         HOST_TEXTURES[0].fetch_add(1, Relaxed);
         HOST_TEXTURES[1].fetch_add(bytes, Relaxed);
         HostTexture {
