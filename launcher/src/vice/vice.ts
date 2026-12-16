@@ -542,6 +542,10 @@ function leerMetricas(texto: string): boolean {
   // La versión de FSR que corre de verdad (3.1 oficial, o 4.0 con nuestra compilación).
   const fv = /FSR: the title's upscaler context made .*?runs="(\d+\.\d+)/.exec(texto)
   if (fv) { m.fsrVersion = fv[1]; if (m.reescalador.startsWith('FSR')) m.reescalador = 'FSR ' + fv[1]; cambio = true }
+  // El driver compila FSR 4 la primera vez: el juego se queda quieto, se avisa en el panel F8.
+  const comp = /FSR 4: compilando shaders (\d+) s/.exec(texto)
+  if (comp) { if (!m.compilando && !modoF1) void invoke('metricas_aviso', { visible: true }); m.compilando = Number(comp[1]); cambio = true }
+  if (/FSR 4: shaders compilados/.test(texto)) { m.compilando = 0; if (!modoF1) void invoke('metricas_aviso', { visible: false }); cambio = true }
   // FSR elegido pero el runtime de AMD no lo carga: que se vea en F8, no un hueco.
   if (/FidelityFX runtime offers no upscaler/.test(texto)) { m.fallo = 'FSR (no carga)'; cambio = true }
   return cambio

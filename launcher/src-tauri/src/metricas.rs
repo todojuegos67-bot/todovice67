@@ -324,3 +324,18 @@ pub fn vigilar_teclas(app: &tauri::AppHandle) {
 pub fn fsr4_listo(larp_exe: std::path::PathBuf) -> bool {
     larp_exe.parent().is_some_and(|dir| dir.join("fsr4").join("TODOVICE-FSR4.txt").is_file())
 }
+
+static FORZADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Abre el panel F8 mientras el driver compila FSR 4 (el juego no se pinta y parece colgado)
+/// y lo vuelve a cerrar al terminar, si lo abrió esto.
+#[tauri::command]
+pub fn metricas_aviso(app: tauri::AppHandle, visible: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if visible && !VISIBLE.load(Relaxed) {
+        FORZADO.store(true, Relaxed);
+        mostrar(&app, true);
+    } else if !visible && FORZADO.swap(false, Relaxed) {
+        mostrar(&app, false);
+    }
+}

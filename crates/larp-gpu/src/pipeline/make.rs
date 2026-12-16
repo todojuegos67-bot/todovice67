@@ -1369,8 +1369,10 @@ fn feeder() {
     STARTED.call_once(|| {
         let spawned = std::thread::Builder::new().name("larp-watchdog-feed".into()).spawn(|| {
             let mut fed = false;
+            let (mut panel_shown, mut tick) = (false, 0u16);
             loop {
                 std::thread::sleep(Duration::from_millis(500));
+                runtime_panel(&mut panel_shown, &mut tick);
                 if !recovering_preloads() && HERE_STARTS.has_long_compile(Instant::now()) {
                     drivercache::long_wait();
                 }
@@ -1408,6 +1410,49 @@ fn feeder() {
     });
 }
 
+/// Since when a runtime call has been under way (None: none now).
+static RUNTIME_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// TodoVice 67: a runtime call over a second (the driver compiling FSR 4's
+/// shaders the first time) shows the compiling panel at the bottom, with a
+/// moving bar and the seconds, so a long first compile is not taken for a hang.
+fn runtime_panel(shown: &mut bool, tick: &mut u16) {
+    let long = RUNTIME_SINCE.lock().unwrap_or_else(|e| e.into_inner())
+        .filter(|t| t.elapsed() >= Duration::from_secs(1))
+        .map(|t| t.elapsed().as_secs());
+    match long {
+        Some(secs) => {
+            use crate::overlay::{Band, Panel, Row, Span, Tone};
+            const COLUMNS: u16 = 40;
+            *tick = tick.wrapping_add(1);
+            let count = format!("{secs} s");
+            // Indeterminate bar: fills and starts again, so it is seen moving.
+            let filled = ((u32::from(*tick % 8) + 1) * u32::from(u16::MAX) / 8) as u16;
+            crate::overlay::show_at_top(Panel {
+                columns: COLUMNS,
+                rows: vec![
+                    Row { band: Band::Plain, spans: vec![
+                        Span { column: 0, text: "Compilando FSR 4 (primera vez)".into(), tone: Tone::Text },
+                        Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
+                    ] },
+                    Row { band: Band::Meter { parts: vec![(filled, [0x4a, 0xde, 0x80])], mark: None, thick: 4 }, spans: Vec::new() },
+                ],
+            });
+            if *tick % 4 == 1 {
+                // El lanzador lo lee y abre el aviso en su ventana (la del juego no se pinta mientras tanto).
+                tracing::info!("FSR 4: compilando shaders {secs} s");
+            }
+            *shown = true;
+        }
+        None if *shown => {
+            tracing::info!("FSR 4: shaders compilados");
+            crate::overlay::hide_top();
+            *shown = false;
+        }
+        None => {}
+    }
+}
+
 /// Calls into the FidelityFX runtime under way ([`FeedingWatchdog`]).
 static IN_RUNTIME: AtomicU64 = AtomicU64::new(0);
 
@@ -1417,13 +1462,17 @@ static IN_RUNTIME: AtomicU64 = AtomicU64::new(0);
 pub struct FeedingWatchdog(());
 impl FeedingWatchdog {
     pub fn new() -> Self {
-        IN_RUNTIME.fetch_add(1, Ordering::Relaxed);
+        if IN_RUNTIME.fetch_add(1, Ordering::Relaxed) == 0 {
+            *RUNTIME_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         Self(())
     }
 }
 impl Drop for FeedingWatchdog {
     fn drop(&mut self) {
-        IN_RUNTIME.fetch_sub(1, Ordering::Relaxed);
+        if IN_RUNTIME.fetch_sub(1, Ordering::Relaxed) == 1 {
+            *RUNTIME_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
     }
 }
 
