@@ -39,21 +39,35 @@ if ((Test-Path -LiteralPath (Join-Path $Out 'amd_fidelityfx_upscaler_dx12.dll'))
 
 # --- Source ---------------------------------------------------------------
 $sdk = Join-Path $Work 'sdk'
-if (-not (Test-Path -LiteralPath (Join-Path $sdk '.git'))) {
-    New-Item -ItemType Directory -Force -Path $Work | Out-Null
-    Invoke-Git clone --filter=blob:none --no-checkout https://github.com/WinLinux1028/FidelityFX-SDK_WithFSR4 $sdk
-    if ($LASTEXITCODE) { throw 'git clone del SDK de AMD fallo' }
-    Invoke-Git -C $sdk sparse-checkout set Kits/FidelityFX
-    if ($LASTEXITCODE) { throw 'git sparse-checkout fallo' }
+# Las claves que el resto necesita: si falta alguna (descarga cortada), se clona de nuevo.
+$clave = @('Kits\FidelityFX\upscalers\fsr4\include\gpu\fsr4\pre_common.hlsli',
+           'Kits\FidelityFX\upscalers\fsr4\dx12\ml2code_runtime\operators\int8_NHWC\Fused\FasterNetBlock.hlsli',
+           'Kits\FidelityFX\upscalers\dx12\amd_fidelityfx_upscaler_dx12_2022.sln',
+           'Kits\FidelityFX\framegeneration\dx12\amd_fidelityfx_framegeneration_dx12_2022.sln',
+           'Kits\FidelityFX\tools\ffx_sc\bin\FidelityFX_SC.exe')
+function Test-Sdk { foreach ($f in $clave) { if (-not (Test-Path -LiteralPath (Join-Path $sdk $f))) { return $false } }; return $true }
+for ($intento = 1; $intento -le 2; $intento++) {
+    if (-not (Test-Path -LiteralPath (Join-Path $sdk '.git'))) {
+        New-Item -ItemType Directory -Force -Path $Work | Out-Null
+        # Sin --filter: todo en una descarga (la parcial pedia miles de archivos sueltos y se cortaba); solo la ultima version.
+        Invoke-Git clone --depth 1 --no-checkout https://github.com/WinLinux1028/FidelityFX-SDK_WithFSR4 $sdk
+        if ($LASTEXITCODE) { throw 'git clone del SDK de AMD fallo' }
+        # Los archivos tal cual estan en GitHub (sin pasar a CRLF): asi el parche de frame generation entra.
+        Invoke-Git -C $sdk config core.autocrlf false
+        Invoke-Git -C $sdk sparse-checkout set Kits/FidelityFX
+        if ($LASTEXITCODE) { throw 'git sparse-checkout fallo' }
+    }
+    Invoke-Git -C $sdk config core.autocrlf false
+    Invoke-Git -C $sdk fetch --depth 1 origin $commit
+    if ($LASTEXITCODE) { throw 'git fetch del SDK de AMD fallo' }
+    Invoke-Git -C $sdk checkout -f $commit
+    if ($LASTEXITCODE) { throw "git checkout $commit fallo" }
+    Invoke-Git -C $sdk clean -fdx -q
+    if (Test-Sdk) { break }
+    Write-Host "FSR 4: faltan archivos del SDK de AMD; se descarga de nuevo (intento $intento)"
+    Remove-Item -LiteralPath $sdk -Recurse -Force
 }
-Invoke-Git -C $sdk fetch --filter=blob:none origin $commit
-if ($LASTEXITCODE) { throw 'git fetch del SDK de AMD fallo' }
-# Los archivos tal cual estan en GitHub (sin pasar a CRLF): asi el parche de frame generation entra.
-Invoke-Git -C $sdk config core.autocrlf false
-Invoke-Git -C $sdk checkout -f $commit
-if ($LASTEXITCODE) { throw "git checkout $commit fallo" }
-Invoke-Git -C $sdk checkout -f $commit -- .
-Invoke-Git -C $sdk clean -fdx -q
+if (-not (Test-Sdk)) { throw 'FSR 4: el SDK de AMD no se descargo completo' }
 
 $fx = Join-Path $sdk 'Kits\FidelityFX'
 
