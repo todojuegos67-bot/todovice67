@@ -64,6 +64,28 @@ impl Fields {
             && linear(self.mag) == 1;
         let aniso_level = if aniso { self.anisotropy.clamp(1, 16).max(if compares { 1 } else { forced }) } else { forced };
         let aniso = aniso || upgrade;
+        // TodoVice 67: in the log, what the forced filtering does (said every 4096 samplers made).
+        if forced > 1 {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static MADE: AtomicU64 = AtomicU64::new(0);
+            static UPGRADED: AtomicU64 = AtomicU64::new(0);
+            static RAISED: AtomicU64 = AtomicU64::new(0);
+            if upgrade {
+                UPGRADED.fetch_add(1, Relaxed);
+            } else if aniso && self.anisotropy < forced && !compares {
+                RAISED.fetch_add(1, Relaxed);
+            }
+            let n = MADE.fetch_add(1, Relaxed) + 1;
+            if n == 64 || n % 4096 == 0 {
+                tracing::info!(
+                    level = forced,
+                    made = n,
+                    upgraded = UPGRADED.load(Relaxed),
+                    raised = RAISED.load(Relaxed),
+                    "anisotropic filtering (LARP_ANISO): samplers made, trilinear ones turned anisotropic, anisotropic ones raised to the level"
+                );
+            }
+        }
         let filter = if aniso {
             0x55
         } else {
