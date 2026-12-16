@@ -125,10 +125,28 @@ fn focus(app: &AppHandle) {
     }
 }
 
+fn relanzar_oculto() {
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let orden = format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display());
+        let _ = std::process::Command::new("cmd").args(["/c", &orden]).creation_flags(CREATE_NO_WINDOW).spawn();
+    }
+}
+
 fn act(app: &AppHandle, action: Action) {
     let refusal = match action {
         Action::Exit => {
+            // TodoVice 67: al salir del juego el lanzador se vuelve a abrir solo, como hacía el
+            // cmd a mano: un cmd oculto espera 2 s (a que este proceso suelte su instancia única)
+            // y arranca el lanzador de nuevo. Si este proceso no termina, se le fuerza a los 3 s.
+            relanzar_oculto();
             app.exit(0);
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                std::process::exit(0);
+            });
             None
         }
         Action::Open => {
