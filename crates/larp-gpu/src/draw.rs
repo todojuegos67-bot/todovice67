@@ -10618,6 +10618,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             let recorded =
                 self.record_before(list, false, || format!("draw {count}x{instances} from {from} instance {first_instance}"));
+            self.hud_before(list);
             list.note_gpu_work();
             // SAFETY: an open list with everything set.
             unsafe {
@@ -10643,10 +10644,22 @@ impl State {
         }
     }
 
-    /// TodoVice 67: after a draw of the title's final composite
-    /// (`crate::pipeline::composite`), before its interface goes over the
-    /// same target: the first target copied for frame generation as the
-    /// picture without the HUD (`crate::dlssfg::composite_drawn`).
+    /// TodoVice 67: before a draw into a colour target: the picture before
+    /// the HUD is copied right before the first interface draw over the
+    /// composite's target (`crate::dlssfg::before_draw`).
+    #[inline]
+    fn hud_before(&self, list: &HostList) {
+        if let Some(&target) = self.targets.first() {
+            crate::dlssfg::before_draw(
+                list,
+                target as This,
+                crate::pipeline::tv_id(self.pipeline as This),
+                crate::pipeline::composite(self.pipeline as This),
+            );
+        }
+    }
+
+    /// After a draw of the composite: its target copied (`crate::dlssfg::composite_drawn`).
     #[inline]
     fn composite_drawn(&self, list: &HostList) {
         let rank = crate::pipeline::composite(self.pipeline as This);
@@ -10825,6 +10838,7 @@ impl State {
             let recorded = self.record_before(list, false, || {
                 format!("indexed {indices}x{instances} from {first} base {base} instance {first_instance}")
             });
+            self.hud_before(list);
             list.note_gpu_work();
             // SAFETY: an open list with everything set.
             unsafe {
