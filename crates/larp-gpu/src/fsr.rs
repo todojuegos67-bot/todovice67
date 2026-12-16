@@ -378,7 +378,7 @@ fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>) {
     // the dispatch records into our open list with our live textures, and
     // the context is destroyed only after the queue finished the list.
     unsafe {
-        let run = || -> windows::core::Result<()> {
+        let mut run = || -> windows::core::Result<()> {
             let queue: ID3D12CommandQueue =
                 device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })?;
             let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
