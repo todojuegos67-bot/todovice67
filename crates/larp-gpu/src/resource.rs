@@ -1165,6 +1165,13 @@ pub(crate) struct HostTexture {
     /// in, which holds the views' reads and the copies out of it). None
     /// for a title texture's host copy.
     rest: Option<u32>,
+    /// TodoVice measurement (`crate::tv_vram_medida`): last use by a list
+    /// ([`crate::host::moment`]), the frame of the last use, and whether a
+    /// frame's first use since the last 30 s line was a read (its contents
+    /// carry over from an earlier frame: no candidate for aliasing).
+    pub(crate) tv_used: std::sync::atomic::AtomicU64,
+    pub(crate) tv_frame: std::sync::atomic::AtomicU64,
+    pub(crate) tv_read_first: std::sync::atomic::AtomicBool,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1704,6 +1711,27 @@ pub(crate) struct Census {
     pub(crate) pool_all: Vec<(usize, usize, u64, usize)>,
 }
 
+/// TodoVice measurement (`crate::tv_vram_medida`): each title texture's
+/// host copy alive, under the table's lock (as [`census`]).
+pub(crate) fn tv_medida_textures(mut each: impl FnMut(&HostTexture)) {
+    let all = textures();
+    for &at in all.iter() {
+        // SAFETY: a texture leaves the table before it is freed, under the
+        // lock held here (`Drop for Resource`).
+        let r = unsafe { &*(at as *const Resource) };
+        if let Some((host, _)) = r.host.made.get() {
+            each(&**host);
+        }
+    }
+}
+
+impl HostTexture {
+    /// TodoVice measurement: its bytes and resource flags.
+    pub(crate) fn tv_shape(&self) -> (u64, u32) {
+        (self.bytes, self.flags)
+    }
+}
+
 /// For the memory lines: the title textures alive and their host copies
 /// ([`Census`]), in one walk of the table.
 #[cfg(feature = "diagnostics")]
@@ -1896,6 +1924,9 @@ impl HostTexture {
             casts: Box::default(),
             cast_viewed: std::sync::atomic::AtomicBool::new(false),
             rest: None,
+            tv_used: std::sync::atomic::AtomicU64::new(crate::host::moment()),
+            tv_frame: std::sync::atomic::AtomicU64::new(u64::MAX),
+            tv_read_first: std::sync::atomic::AtomicBool::new(false),
         }
     }
 

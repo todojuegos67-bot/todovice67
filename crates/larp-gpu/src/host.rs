@@ -13113,6 +13113,7 @@ impl HostList {
         }
         // (By what the title asks: unordered access to a depth texture,
         // which its host copy's flags do not allow, writes its twin.)
+        crate::tv_vram_medida::texture_use(copy, write);
         let class = use_class(wanted);
         let (before, _new) = {
             self.mark_dirty(DIRTY_NAMED);
@@ -16047,6 +16048,7 @@ impl Meter {
         crate::nullviews::line(frames);
         crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
         crate::hostmem::second();
+        crate::tv_vram_medida::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);
         crate::shadow::object_direct_line(frames);
