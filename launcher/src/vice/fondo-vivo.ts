@@ -1,5 +1,5 @@
 // Fondo vivo de TodoVice 67: la imagen NO se mueve; se animan efectos encima, en la GPU (WebGL), a la frecuencia del monitor.
-// Máscaras (mascaras.png): R = agua, G = palmeras, B = letras del logo, A = cielo.
+// Máscaras (mascaras.png): R = agua (abajo) y pelo de Lucía (arriba, uv.y < 0.56), G = palmeras, B = letras del logo, A = cielo.
 const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; v.y = 1.0-v.y; gl_Position = vec4(p,0.,1.); }`
 const FS = `precision highp float;
 varying vec2 v; uniform sampler2D img, msk; uniform float t; uniform vec2 esc, des;
@@ -23,19 +23,43 @@ void main(){
     vec2 temblor = vec2(sin(t*3.6 + uv.y*38. + uv.x*21.) + 0.5*sin(t*6.1 + uv.y*71.), cos(t*3.1 + uv.x*33.) + 0.5*cos(t*5.3 + uv.x*64.)) * 0.0024 * puntas * viento * doblez;
     uv -= (vec2(giro.x / 1.7778, giro.y) + temblor) * m.g;
   }
+  // R arriba es el pelo de Lucía; abajo, el agua.
+  float pelo = m.r * (1. - step(0.56, uv.y)), agua = m.r - pelo;
+  // Pelo: la coleta se mece con la brisa; ondas que bajan por los mechones, más en las puntas
+  // (la máscara ya pesa más lejos de la raíz), con rachas lentas.
+  if (pelo > 0.004) {
+    float racha = 0.7 + 0.3 * sin(t*0.37) * sin(t*0.23 + 1.3);
+    float ondas = sin(t*1.25 - uv.y*38.) * 0.55 + sin(t*2.05 - uv.y*71. + uv.x*29.) * 0.3 + sin(t*3.4 - uv.y*120.) * 0.15;
+    uv.x += ondas * 0.0021 * racha * pelo;
+    uv.y += (sin(t*1.7 - uv.x*55.) * 0.0007) * racha * pelo;
+  }
   // Agua: ondulación del reflejo.
-  uv.x += (sin(uv.y*820. - t*2.2)*0.0009 + sin(uv.y*210. + t*1.4)*0.0007) * m.r;
-  uv.y += sin(uv.x*95. + t*1.6)*0.00035 * m.r;
-  vec3 c = texture2D(img, uv).rgb;
+  uv.x += (sin(uv.y*820. - t*2.2)*0.0009 + sin(uv.y*210. + t*1.4)*0.0007) * agua;
+  uv.y += sin(uv.x*95. + t*1.6)*0.00035 * agua;
+  // Un poco hacia el detalle fino (la imagen es 4K y se reduce a la ventana).
+  vec3 c = texture2D(img, uv, -0.6).rgb;
   // Destellos del sol sobre el agua.
   float s = n(uv*vec2(260.,1500.) + vec2(t*0.9, 0.)) * n(uv*vec2(90.,500.) - vec2(t*0.35, 0.));
-  c += pow(max(s-0.42, 0.)*2.6, 3.) * vec3(1.,.9,.78) * 2.2 * m.r;
+  c += pow(max(s-0.42, 0.)*2.6, 3.) * vec3(1.,.9,.78) * 2.2 * agua;
   // Sol: resplandor que late y rayos de luz que giran despacio.
   vec2 sol = vec2(0.272, 0.135); vec2 d = (uv - sol) * vec2(1.78, 1.);
   float r = length(d), a = atan(d.y, d.x);
   c += vec3(1.,.72,.48) * exp(-r*r*140.) * (0.05 + 0.03*sin(t*1.4)) * m.a;
   float rayos = pow(abs(sin(a*9. + t*0.12)), 14.) + 0.6*pow(abs(sin(a*5. - t*0.08 + 1.)), 18.);
   c += vec3(1.,.78,.6) * rayos * exp(-r*4.5) * 0.035 * m.a;
+  // Estrella fugaz: cada 9 s, en un sitio distinto del cielo, una línea de luz cruza y se apaga.
+  {
+    float ciclo = floor(t/9.), ft = fract(t/9.);
+    vec2 ini = vec2(0.35 + 0.5*h(vec2(ciclo, 1.)), 0.04 + 0.16*h(vec2(ciclo, 2.)));
+    vec2 dir = normalize(vec2(-1., 0.38 + 0.2*h(vec2(ciclo, 3.))));
+    float viva = smoothstep(0., 0.02, ft) * (1. - smoothstep(0.06, 0.11, ft));
+    vec2 cabeza = ini + dir * ft * 2.6;
+    vec2 e = (uv - cabeza) * vec2(1.7778, 1.);
+    vec2 ed = dir * vec2(1.7778, 1.); ed = normalize(ed);
+    float a1 = dot(e, ed), b1 = abs(dot(e, vec2(-ed.y, ed.x)));
+    float cola = exp(-b1*b1*90000.) * smoothstep(-0.16, 0., a1) * (1. - step(0., a1)) * (1. + a1/0.16);
+    c += vec3(1.,.92,.85) * (cola * 1.4 + exp(-dot(e,e)*40000.) * 2.) * viva * m.a;
+  }
   // Logo: (1) barrido de luz con borde de color, cada 4,5 s; (2) respiración de neón (rosa-cian);
   // (3) destellos en forma de estrella que aparecen y se apagan sobre las letras. Solo en las letras (m.b).
   if (m.b > 0.003) {
@@ -46,13 +70,36 @@ void main(){
     vec3 tinte = mix(vec3(1.,.55,.9), vec3(.55,.95,1.), smoothstep(-0.02, 0.02, diag - pos));
     c += (banda * 0.45 * tinte + nucleo * 0.55) * cara;
     vec3 neon = mix(vec3(1.,.25,.75), vec3(.2,.9,1.), 0.5 + 0.5*sin(t*0.9));
-    c += neon * cara * (0.05 + 0.04*sin(t*2.2));
+    // Parpadeo de tubo de neón de vez en cuando (aleatorio, breve), como un letrero real.
+    float tubo = 1. - 0.55 * step(0.93, h(vec2(floor(t*9.), 7.))) * step(0.6, h(vec2(floor(t/5.), 3.)));
+    c += neon * cara * (0.05 + 0.04*sin(t*2.2)) * tubo;
+    // Nitidez de las letras: contraste fino (máscara de enfoque) solo en el logo.
+    vec2 px = vec2(1./3840., 1./2160.) * 1.6;
+    vec3 alrededor = (texture2D(img, uv + vec2(px.x, 0.), -0.6).rgb + texture2D(img, uv - vec2(px.x, 0.), -0.6).rgb
+                    + texture2D(img, uv + vec2(0., px.y), -0.6).rgb + texture2D(img, uv - vec2(0., px.y), -0.6).rgb) * 0.25;
+    c += (c - alrededor) * 1.1 * m.b;
+    // Contorno de neón: el borde oscuro de las letras se enciende con luz rosa-cian que late.
+    float l = dot(c, vec3(0.3, 0.59, 0.11));
+    float borde = m.b * (1. - smoothstep(0.18, 0.42, l));
+    c += neon * borde * (0.45 + 0.25*sin(t*2.2)) * tubo;
     vec2 celda = floor(uv * vec2(46., 26.)), dentro = fract(uv * vec2(46., 26.)) - 0.5;
     float azar = h(celda), vida = fract(t*0.35 + azar*7.);
     float brillo = step(0.86, azar) * pow(sin(vida*3.14159), 6.);
     vec2 q = dentro * vec2(46./26., 1.) * 2.4;
     float estrella = exp(-abs(q.x)*14.) * exp(-abs(q.y)*2.2) + exp(-abs(q.y)*14.) * exp(-abs(q.x)*2.2);
     c += vec3(1.,.96,.88) * estrella * brillo * 1.2 * cara;
+  }
+  // Halo de neón alrededor del logo (fuera de las letras): la máscara difuminada en 8 direcciones.
+  if (uv.x < 0.6 && uv.y < 0.5) {
+    float halo = 0.;
+    for (int i = 0; i < 8; i++) {
+      float an = float(i) * 0.7854;
+      halo += texture2D(msk, uv + vec2(cos(an)/1.7778, sin(an)) * 0.011).b;
+    }
+    halo = max(halo / 8. - m.b, 0.);
+    vec3 neon2 = mix(vec3(1.,.25,.75), vec3(.2,.9,1.), 0.5 + 0.5*sin(t*0.9 + uv.x*6.));
+    float tubo2 = 1. - 0.55 * step(0.93, h(vec2(floor(t*9.), 7.))) * step(0.6, h(vec2(floor(t/5.), 3.)));
+    c += neon2 * halo * (0.55 + 0.2*sin(t*2.2)) * tubo2;
   }
   gl_FragColor = vec4(c, 1.);
 }`
