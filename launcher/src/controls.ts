@@ -484,6 +484,7 @@ export const graphicsTabFields: string[] = [
   'perfOverlay',
   'panel_scale',
   'perf_alerts',
+  'fps_objetivo',
   'hidePipelineBanner',
 ]
 

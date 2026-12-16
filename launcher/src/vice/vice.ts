@@ -101,6 +101,8 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
   { id: 'fg', pestana: 'graficos', titulo: 'Frame generation y anti-lag', filas: [
     A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (NVIDIA Reflex)'),
     A('frame_warp', 'Reflex 2 Frame Warp'), A('frame_warp_reach', 'Alcance de Frame Warp'), L('useMfgUnlocker', 'Desbloqueo multi-FG (RTX 40)', SN),
+    // FPS objetivo: baja en vivo escala de render, RT, volumétricos y sombras lejanas solo si la gráfica limita.
+    A('fps_objetivo', 'FPS objetivo'),
   ] },
   { id: 'calidad', titulo: 'Opciones gráficas del juego', filas: [
     A('graphics_quality_preset', 'Preset interno del juego'), A('lighting_quality', 'Iluminación'), A('global_illumination_quality', 'Iluminación global'),
@@ -168,7 +170,7 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
   { ...grupos.find(g => g.id === 'detalle')!, pestana: 'graficos' as Pestana },
   { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'graficos', filas: [
     A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez del reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
-    A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (Reflex)'),
+    A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (Reflex)'), A('fps_objetivo', 'FPS objetivo'),
   ] },
 ]
 
@@ -258,6 +260,13 @@ function filaHtml(f: Fila): string {
     const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, c] as [string, string])]
     return `<label class="tv-fila" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
       <select data-lanz="${f.key}">${opcionesSelect(lanzamiento(f.key) || 'default', ops)}</select></label>`
+  }
+  if (f.key === 'fps_objetivo') {
+    // Apagado = el valor por defecto del núcleo ("off"); se guarda como "default".
+    const ops: [string, string][] = [['default', ingles ? 'Off' : 'Apagado'], ...def.choices.filter(c => c !== 'off').map(c => [c, c] as [string, string])]
+    const v = valor(f.key) === 'off' ? 'default' : valor(f.key)
+    return `<label class="tv-fila" title="${esc(ingles ? def.description : DESCRIPCIONES[def.description] ?? def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
+    <select data-ajuste="${f.key}">${opcionesSelect(v, ops)}</select></label>`
   }
   if (f.key === 'upscaler_sharpening') {
     // Deslizador: de "sin nitidez" a 1.0, el valor exacto que usa el reescalador (RCAS/CAS).

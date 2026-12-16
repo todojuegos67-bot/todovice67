@@ -819,6 +819,9 @@ mod sampler {
             if !busy.is_nan() {
                 rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
             }
+            if let Some(gov) = crate::fpsobj::status_row() {
+                rows.push(line("FPS obj.", gov, Tone::Value));
+            }
             // The processors: this process's share of all of them, and the
             // whole PC's (near 100% the PC is the limit, not the card).
             if let Some((own, pc, busiest)) = super::cpu_percent() {

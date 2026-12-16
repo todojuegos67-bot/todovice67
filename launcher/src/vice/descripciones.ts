@@ -1,6 +1,7 @@
 // Explicaciones de cada ajuste en español (el núcleo las da en inglés).
 // Clave: el texto inglés exacto de `about` en crates/larp-game/src/settings.rs.
 export const DESCRIPCIONES: Record<string, string> = {
+  "Off by default. Lowers render scale, ray tracing, volumetrics and far shadows one step at a time, live, only while the graphics card limits the frame rate; never textures or draw distance. Never above your own settings.": 'Apagado por defecto. Si la gráfica no llega a esos FPS, baja en vivo y paso a paso la escala de render, el ray tracing, los volumétricos y las sombras lejanas; solo cuando el límite es la gráfica (no la CPU). Nunca toca texturas ni distancia de dibujado, y nunca pasa de tus propios ajustes: al sobrar margen los devuelve.',
   "A frame rate the title keeps beside the cap; no reader of it was found.": 'Una tasa de fotogramas que el juego guarda junto al límite; no se ha visto que nada la use.',
   "A second sharpening strength, of the advanced part; no reader of it was found.": 'Una segunda intensidad de nitidez, de la parte avanzada; no se ha visto que nada la use.',
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": 'Automático: avisa solo cuando la VRAM, la memoria o la compilación de shaders bajan los FPS (F11 lo oculta). Siempre: muestra arriba qué limita los FPS. No: sin avisos.',

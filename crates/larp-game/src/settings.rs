@@ -97,6 +97,10 @@ pub enum Target {
     /// (`larp_gpu::overlay::advisor::Mode`): 0 off, 1 auto (problems only,
     /// default), 2 always.
     PerfAlerts,
+    /// TodoVice 67, "FPS objetivo": the frame rate the layer's governor
+    /// keeps by lowering live settings while the card is the limit
+    /// (`larp_hle::fpsobjetivo`): 0 off (default), 40, 50 or 60.
+    FpsObjetivo,
 }
 
 impl Target {
@@ -127,6 +131,7 @@ impl Target {
             Target::HdrPaperWhite => Some("150"),
             Target::RainFix => Some("launcher"),
             Target::PerfAlerts => Some("auto"),
+            Target::FpsObjetivo => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
         }
     }
@@ -159,7 +164,8 @@ impl Target {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
-            | Target::PerfAlerts => false,
+            | Target::PerfAlerts
+            | Target::FpsObjetivo => false,
         }
     }
 }
@@ -928,6 +934,16 @@ pub const SETTINGS: &[Setting] = &[
         about: "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.",
         target: Target::PerfAlerts,
         choices: PERF_ALERTS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "fps_objetivo",
+        page: Page::Picture,
+        label: "Target FPS",
+        about: "Off by default. Lowers render scale, ray tracing, volumetrics and far shadows one step at a time, live, only while the graphics card limits the frame rate; never textures or draw distance. Never above your own settings.",
+        target: Target::FpsObjetivo,
+        choices: &[c("off", 0.0), c("40", 40.0), c("50", 50.0), c("60", 60.0)],
         when: When::Now,
         env: None,
     },
