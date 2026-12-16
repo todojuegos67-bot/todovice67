@@ -16116,6 +16116,7 @@ impl Host {
         frame: u64,
     ) -> Option<bool> {
         let _zone = larp_tracy::zone!("present: copy and Present");
+        frametime_tick();
         let texture = &shown.texture;
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
@@ -19722,5 +19723,44 @@ mod removal_report_tests {
         assert_eq!(plane_range(partial, shape), Some(partial));
         assert_eq!(plane_range(crate::barriers::WHOLE, shape), Some([0, 4, 0, 3, 0, 2]));
         assert_eq!(plane_range([3, 2, 0, 1, 0, 1], shape), None);
+    }
+}
+
+
+/// TodoVice 67: frametime of the title's own frames (one per present), told once
+/// a second as `[fps] N frames: mean X ms, max Y ms` for the launcher's F8 panel
+/// (the Demon's Souls port's line), so its graph has the mean and the peaks.
+fn frametime_tick() {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    struct Window {
+        last: Option<Instant>,
+        since: Option<Instant>,
+        frames: u32,
+        sum_ms: f64,
+        max_ms: f64,
+    }
+    static STATE: Mutex<Window> = Mutex::new(Window { last: None, since: None, frames: 0, sum_ms: 0.0, max_ms: 0.0 });
+    let now = Instant::now();
+    let Ok(mut w) = STATE.lock() else { return };
+    if let Some(last) = w.last {
+        let ms = now.duration_since(last).as_secs_f64() * 1e3;
+        // A pause (loading, alt-tab) is not a frame.
+        if ms < 1000.0 {
+            w.frames += 1;
+            w.sum_ms += ms;
+            w.max_ms = w.max_ms.max(ms);
+        }
+    }
+    w.last = Some(now);
+    let since = *w.since.get_or_insert(now);
+    if now.duration_since(since).as_secs_f64() >= 1.0 {
+        if w.frames > 0 {
+            tracing::info!("[fps] {} frames: mean {:.2} ms, max {:.2} ms", w.frames, w.sum_ms / w.frames as f64, w.max_ms);
+        }
+        w.since = Some(now);
+        w.frames = 0;
+        w.sum_ms = 0.0;
+        w.max_ms = 0.0;
     }
 }

@@ -6,7 +6,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 type Gpu = { uso: number; temperatura: number; relojMhz: number; vramUsadaMb: number; vramTotalMb: number }
 type Muestra = { cpu: number; ramUsadaGb: number; ramTotalGb: number; commitUsadoGb: number; commitTotalGb: number; gpu: Gpu | null }
 export type EstadoJuego = {
-  fps: number; ms: number; render: string; salida: string; reescalador: string; modo: string; modelo: string; fg: string; perfil: string; generados?: number
+  fps: number; ms: number; render: string; salida: string; reescalador: string; modo: string; modelo: string; fg: string; perfil: string; generados?: number; picos?: number; muestra?: number
 }
 
 const verde = '#32cd32', rojo = '#ff0000', azul = '#00bfff', naranja = '#ffa500', blanco = '#ffffff', caqui = '#f0e68c', oro = '#ffd700'
@@ -14,7 +14,8 @@ const uso = (u: number, t: number) => { const f = t > 0 ? u / t : 0; return f < 
 
 let muestra: Muestra | undefined
 let juego: EstadoJuego | undefined
-const grafica: number[] = []
+const media: number[] = [], picos: number[] = []
+let ultimaMuestra = -1
 
 function pintar(): void {
   const filas: [string, string, string][] = []
@@ -37,30 +38,37 @@ function pintar(): void {
     if (juego.render) filas.push(['Resol.', `${juego.render} → ${juego.salida}`, col])
     if (juego.modelo) filas.push(['Modelo', juego.modelo, col])
   }
-  if (juego?.fg) filas.push(['FG', juego.fg, juego.fg.includes('DLSS') ? verde : rojo])
-  if (juego?.perfil) filas.push(['', juego.perfil, caqui])
-  // FPS reales (los que hace el juego) y, con frame generation, los que se ven en pantalla (reales + inventados).
-  const reales = juego?.fps ? Math.round(juego.fps) : 0
   const gen = juego?.generados ?? 0
-  const fps = reales ? `FPS ${reales}` : ''
-  if (reales && gen > 0) {
-    filas.unshift(['Con FG', `${reales * (gen + 1)} FPS (x${gen + 1})`, juego!.fg.includes('DLSS') ? verde : rojo],
-      ['Inventados', `${reales * gen} FPS`, caqui])
+  const fgCol = juego?.fg.includes('DLSS') ? verde : rojo
+  if (juego?.fg) {
+    filas.push(['FG', juego.fg, fgCol])
+    if (gen > 0) filas.push(['FG ahora', `x${gen + 1}`, fgCol])
   }
-  const fpsCol = juego?.fg ? (juego.fg.includes('DLSS') ? verde : rojo) : blanco
-  const max = 40, w = 300, h = 90
-  const y = (ms: number) => h - Math.min(ms, max) / max * h
-  const puntos = grafica.map((v, i) => `${(i / 59) * w},${y(v)}`).join(' ')
+  if (juego?.perfil) filas.push(['', juego.perfil, caqui])
+  // Como en Demon's Souls: los FPS que se ven en grande y, con frame generation, los reales al lado.
+  const reales = juego?.fps ?? 0
+  const fps = reales > 0 ? (gen > 0 ? `FPS ${Math.round(reales * (gen + 1))}  (real ${Math.round(reales)})` : `FPS ${Math.round(reales)}`) : ''
+  const fpsCol = gen > 0 ? fgCol : blanco
+  const tope = 40, w = 300, h = 90
+  const y = (ms: number) => h - Math.min(ms, tope) / tope * h
+  const linea = (lista: number[]) => {
+    const x0 = w - (lista.length - 1) * (w / 59)
+    return lista.map((v, i) => `${x0 + i * (w / 59)},${y(v)}`).join(' ')
+  }
   document.getElementById('app')!.innerHTML = `
   <div class="mt-panel">
     <div class="mt-titulo">TodoVice 67 · GTA VI</div>
-    ${fps ? `<div class="mt-fps" style="color:${fpsCol}">${fps}</div><div class="mt-sub">reales</div>` : ''}
-    ${filas.map(([n, v, c]) => `<div class="mt-fila"><span class="mt-n">${n}</span><span style="color:${c}">${v}</span></div>`).join('')}
-    <svg class="mt-graf" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-      ${[8.3, 16.7, 33.3].map(l => `<line x1="0" x2="${w}" y1="${y(l)}" y2="${y(l)}" stroke="#ffffff40" stroke-dasharray="3 4"/>`).join('')}
-      ${grafica.length > 1 ? `<polyline points="${puntos}" fill="none" stroke="${verde}" stroke-width="2"/>` : ''}
-    </svg>
-    <div class="mt-leyenda">60 s · 8,3 / 16,7 / 33,3 ms</div>
+    ${filas.map(([n, v, c]) => n ? `<div class="mt-fila"><span class="mt-n">${n}</span><span style="color:${c}">${v}</span></div>` : `<div class="mt-fila" style="color:${c}">${v}</div>`).join('')}
+    ${fps ? `<div class="mt-fps" style="color:${fpsCol}">${fps}</div>` : ''}
+    <div class="mt-graf-caja">
+      <div class="mt-leyenda">frametime (ms)  40   verde media, naranja picos</div>
+      <svg class="mt-graf" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        ${[8.3, 16.7, 33.3].map(l => `<line x1="0" x2="${w}" y1="${y(l)}" y2="${y(l)}" stroke="#3c3c3c" stroke-width="1"/>`).join('')}
+        <text x="2" y="${y(16.7) - 3}" fill="#808080" font-size="9">16.7</text>
+        ${picos.length > 1 ? `<polyline points="${linea(picos)}" fill="none" stroke="#ff9628" stroke-width="2"/>` : ''}
+        ${media.length > 1 ? `<polyline points="${linea(media)}" fill="none" stroke="#00ff00" stroke-width="2"/>` : ''}
+      </svg>
+    </div>
   </div>`
 }
 
@@ -71,11 +79,12 @@ html,body,#app{margin:0;background:transparent!important;overflow:hidden;user-se
   text-shadow:0 0 3px #000,0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000}
 .mt-titulo{font-size:calc(16px * var(--s));color:#ff3fa4;text-align:center;margin-bottom:calc(2px * var(--s))}
 .mt-sub{text-align:center;font-size:calc(12px * var(--s));opacity:.75;margin-top:-2px}
-.mt-fps{font-size:calc(34px * var(--s));text-align:center;line-height:1.1}
+.mt-fps{font-size:calc(34px * var(--s));line-height:1.1;margin-top:calc(2px * var(--s))}
 .mt-fila{display:flex;gap:calc(10px * var(--s))}
 .mt-n{color:#969696;min-width:calc(90px * var(--s))}
-.mt-graf{width:100%;height:calc(90px * var(--s));margin-top:calc(4px * var(--s));filter:drop-shadow(0 0 2px #000)}
-.mt-leyenda{font-size:calc(10px * var(--s));color:#969696;text-align:center}`
+.mt-graf-caja{margin-top:calc(8px * var(--s))}
+.mt-graf{width:100%;height:calc(90px * var(--s));display:block}
+.mt-leyenda{font-size:calc(10px * var(--s));color:#808080}`
 
 export function iniciarPanel(): void {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st)
@@ -83,7 +92,11 @@ export function iniciarPanel(): void {
   escala(); addEventListener('resize', escala)
   void listen<EstadoJuego>('metricas-estado', ({ payload }) => {
     juego = payload
-    if (payload.ms > 0) { grafica.push(payload.ms); while (grafica.length > 60) grafica.shift() }
+    if (payload.muestra !== undefined && payload.muestra !== ultimaMuestra && payload.ms > 0) {
+      ultimaMuestra = payload.muestra
+      media.push(payload.ms); picos.push(payload.picos ?? payload.ms)
+      while (media.length > 60) { media.shift(); picos.shift() }
+    }
     pintar()
   })
   void emit('metricas-pide')

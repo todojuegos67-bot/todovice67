@@ -469,7 +469,10 @@ function leerMetricas(texto: string): boolean {
   const m = s.metricas
   let cambio = false
   const f = /([0-9.]+) fps, ([0-9.]+) ms\/frame/.exec(texto)
-  if (f) { m.fps = Number(f[1]); m.ms = Number(f[2]); cambio = true }
+  if (f && !m.picos) { m.fps = Number(f[1]); m.ms = Number(f[2]); cambio = true }
+  // Frametime de cada segundo (media y pico), como en Demon's Souls.
+  const ft = /\[fps\] (\d+) frames: mean ([0-9.]+) ms, max ([0-9.]+) ms/.exec(texto)
+  if (ft) { m.ms = Number(ft[2]); m.picos = Number(ft[3]); m.fps = m.ms > 0 ? 1000 / m.ms : 0; m.muestra = (m.muestra ?? 0) + 1; cambio = true }
   // Frame generation: cuántos fotogramas inventa por cada fotograma real del juego.
   const g = /frame generation: on, (\d+) generated to each frame/.exec(texto)
   if (g) { m.generados = Number(g[1]); cambio = true }
