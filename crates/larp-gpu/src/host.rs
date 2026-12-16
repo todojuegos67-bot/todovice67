@@ -16217,6 +16217,10 @@ impl Meter {
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
+            // TodoVice 67: frame generation's counts in every build (why a
+            // frame is shown without generated ones), not only diagnostics.
+            #[cfg(not(feature = "diagnostics"))]
+            crate::dlssfg::report(frames);
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }
