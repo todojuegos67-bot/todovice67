@@ -71,7 +71,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     L('mipBias', 'Texturas extra nítidas (al arrancar)', [['', 'No'], ['-0.5', 'Nítidas'], ['-1', 'Extra nítidas']]),
   ] },
   { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
-    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Sin límite'], ['30', '30'], ['60', '60'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
+    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Ilimitado'], ['30', '30'], ['40', '40'], ['60', '60'], ['90', '90'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
     L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
@@ -425,7 +425,7 @@ function pintar(): void {
   </section>
   <aside class="tv-cajon" id="tv-cajon" hidden>
     <div class="tv-cajon-cab"><b>Opciones</b><button id="tv-cajon-cerrar" aria-label="Cerrar">✕</button></div>
-    <nav class="tv-pestanas">${([['graficos', 'Gráficos'], ['pantalla', 'Pantalla'], ['teclado', 'Teclado y ratón'], ['juego', 'Juego'], ['avanzado', 'Avanzado']] as [Pestana, string][])
+    <nav class="tv-pestanas">${([['graficos', 'Gráficos'], ['pantalla', 'Pantalla'], ['teclado', 'Teclado y ratón'], ['juego', 'Juego']] as [Pestana, string][])
       .map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
     <div class="tv-cajon-cuerpo">
       ${s.pestana === 'juego' ? `<details class="tv-grupo" open><summary>Juego y componentes</summary>
@@ -441,7 +441,6 @@ function pintar(): void {
         <div class="tv-fila"><span>Carpeta de las partidas</span><button id="tv-partidas">Abrir carpeta</button></div>
         <div class="tv-fila"><span>Copia de seguridad</span><button id="tv-copia">Hacer copia ahora</button></div>
       </details>` : ''}
-      <button class="tv-avanzado" id="tv-avanzado">Todas las opciones (avanzado)</button>
     </div>
   </aside>`
   conectar()
@@ -697,7 +696,6 @@ function conectar(): void {
   const ta = $('tv-teclas-avanzado'); if (ta) ta.onclick = abrirAvanzado
   if ($('tv-partidas')) $('tv-partidas')!.onclick = () => void invoke('open_saves_folder', { dataDir: s.config.paths.dataDir, backupId: null }).catch(e => aviso(String(e), true))
   if ($('tv-copia')) $('tv-copia')!.onclick = () => void invoke('backup_saves', { dataDir: s.config.paths.dataDir }).then(() => aviso('Copia de seguridad hecha.')).catch(e => aviso(String(e), true))
-  $('tv-avanzado')!.onclick = () => { try { localStorage.setItem('tv67.avanzado', '1') } catch { /* sesión */ } location.reload() }
   conectarFilas()
 
 }
@@ -731,7 +729,7 @@ async function iniciar(): Promise<void> {
         marcarPreparado()
         if (s.jugarTrasShaders) { s.jugarTrasShaders = false; s.proceso = undefined; pintar(); void arrancar('play'); return }
       }
-      if (payload.failed) aviso(payload.message || 'El juego se cerró con un error. Mira el registro en Todas las opciones.', true)
+      if (payload.failed) aviso(payload.message || 'El juego se cerró con un error.', true)
     }
     pintar()
   })

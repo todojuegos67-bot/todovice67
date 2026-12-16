@@ -9,11 +9,20 @@ float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
 void main(){
   vec2 uv = v*esc + des;                       // recorte tipo "cover", fijo
   vec4 m = texture2D(msk, uv);
-  // Palmeras: balanceo suave con la brisa (más arriba, más se mueven).
-  float alto = clamp(1.0-uv.y*1.2, 0.35, 1.);
-  float rafaga = 0.75 + 0.25*sin(t*0.37);        // la brisa sube y baja
-  uv.x += (sin(t*1.25 + uv.y*9. + uv.x*5.)*0.0042 + sin(t*2.3 + uv.x*17.)*0.0014) * m.g * alto * rafaga;
-  uv.y += cos(t*1.05 + uv.x*11.)*0.0016 * m.g * alto * rafaga;
+  // Palmera de la derecha (la única que se mueve): se dobla con el viento alrededor de la base del
+  // tronco, más cuanto más alto, con rachas lentas; las hojas tiemblan un poco más en las puntas.
+  if (m.g > 0.004) {
+    vec2 base = vec2(0.985, 0.64), copa = vec2(0.935, 0.24);
+    vec2 d = (uv - base) * vec2(1.7778, 1.);            // espacio con el aspecto de la imagen
+    float altura = clamp((base.y - uv.y) / 0.62, 0., 1.);
+    float doblez = pow(altura, 1.7);
+    float viento = 0.62 + 0.38 * (0.5 + 0.5*sin(t*0.21)) * (0.5 + 0.5*sin(t*0.13 + 1.7));
+    float ang = (sin(t*0.62) * 0.7 + sin(t*1.37 + 1.1) * 0.3) * 0.0105 * viento * doblez;
+    vec2 giro = vec2(-d.y, d.x) * ang;                  // rotación pequeña alrededor de la base
+    float puntas = smoothstep(0.03, 0.17, length((uv - copa) * vec2(1.7778, 1.)));
+    vec2 temblor = vec2(sin(t*3.1 + uv.y*38. + uv.x*21.), cos(t*2.6 + uv.x*33.)) * 0.0011 * puntas * viento * doblez;
+    uv -= (vec2(giro.x / 1.7778, giro.y) + temblor) * m.g;
+  }
   // Agua: ondulación del reflejo.
   uv.x += (sin(uv.y*820. - t*2.2)*0.0009 + sin(uv.y*210. + t*1.4)*0.0007) * m.r;
   uv.y += sin(uv.x*95. + t*1.6)*0.00035 * m.r;
