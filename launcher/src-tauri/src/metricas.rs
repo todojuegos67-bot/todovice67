@@ -96,15 +96,21 @@ mod win {
     pub fn vigilar_teclas(app: tauri::AppHandle) {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
         std::thread::spawn(move || {
-            let mut antes = false;
+            let (mut antes8, mut antes1) = (false, false);
             loop {
-                // SAFETY: solo lee el estado de una tecla.
-                let ahora = unsafe { GetAsyncKeyState(0x77 /* VK_F8 */) } as u16 & 0x8000 != 0;
-                if ahora && !antes && super::JUEGO.load(std::sync::atomic::Ordering::Relaxed) {
+                // SAFETY: solo leen el estado de una tecla.
+                let f8 = unsafe { GetAsyncKeyState(0x77 /* VK_F8 */) } as u16 & 0x8000 != 0;
+                let f1 = unsafe { GetAsyncKeyState(0x70 /* VK_F1 */) } as u16 & 0x8000 != 0;
+                let juego = super::JUEGO.load(std::sync::atomic::Ordering::Relaxed);
+                if f8 && !antes8 && juego {
                     let visible = !super::VISIBLE.load(std::sync::atomic::Ordering::Relaxed);
                     super::mostrar(&app, visible);
                 }
-                antes = ahora;
+                if f1 && !antes1 && juego {
+                    let visible = !super::MENU_VISIBLE.load(std::sync::atomic::Ordering::Relaxed);
+                    super::mostrar_menu(&app, visible);
+                }
+                (antes8, antes1) = (f8, f1);
                 std::thread::sleep(std::time::Duration::from_millis(40));
             }
         });
@@ -148,12 +154,61 @@ fn mostrar(app: &tauri::AppHandle, visible: bool) {
     });
 }
 
+static MENU_VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const MENU: &str = "menu-f1";
+
+/// Menú F1 con el estilo del lanzador: ventana transparente encima del juego, con el foco mientras está abierta.
+fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
+    use tauri::Manager;
+    MENU_VISIBLE.store(visible, std::sync::atomic::Ordering::Relaxed);
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app2.get_webview_window(MENU) {
+            if visible {
+                let _ = w.show();
+                let _ = w.set_focus();
+            } else {
+                let _ = w.hide();
+            }
+            return;
+        }
+        if !visible {
+            return;
+        }
+        let Ok(Some(monitor)) = app2.primary_monitor() else { return };
+        let (size, pos, scale) = (monitor.size(), monitor.position(), monitor.scale_factor());
+        if let Ok(w) = tauri::WebviewWindowBuilder::new(&app2, MENU, tauri::WebviewUrl::App("index.html#f1".into()))
+            .title("TodoVice 67 - F1")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .position(f64::from(pos.x) / scale, f64::from(pos.y) / scale)
+            .inner_size(f64::from(size.width) / scale, f64::from(size.height) / scale)
+            .build()
+        {
+            let _ = w.set_focus();
+        }
+    });
+}
+
+/// El menú F1 se cierra desde dentro (botón, Esc o F1).
+#[tauri::command]
+pub fn menu_f1(app: tauri::AppHandle, visible: bool) {
+    mostrar_menu(&app, visible);
+}
+
 /// El lanzador avisa de si el juego está en marcha: F8 solo funciona entonces, y al cerrar el juego se quita el panel.
 #[tauri::command]
 pub fn metricas_juego(app: tauri::AppHandle, activo: bool) {
     JUEGO.store(activo, std::sync::atomic::Ordering::Relaxed);
     if !activo && VISIBLE.load(std::sync::atomic::Ordering::Relaxed) {
         mostrar(&app, false);
+    }
+    if !activo && MENU_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) {
+        mostrar_menu(&app, false);
     }
 }
 

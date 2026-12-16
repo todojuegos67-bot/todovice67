@@ -675,6 +675,31 @@ fn act_on(s: &mut State, act: u32) {
 
 /// The file's value of option `o` becomes `to`: written to the file at
 /// once, and given to the title at once or at the next start.
+/// TodoVice 67: un cambio hecho fuera del juego (el menú F1 del lanzador escribe settings.ini):
+/// se aplica igual que desde este menú, pero sin volver a escribir el archivo.
+pub(super) fn apply_external(s: &mut State, o: usize, to: Pick) {
+    let opt = &mut s.opts[o];
+    if opt.wanted == to {
+        return;
+    }
+    let (was, def) = (opt.text(opt.wanted), opt.def);
+    opt.wanted = to;
+    let when = match opt.when(s.live) {
+        w @ (When::Now | When::Reset) if !def.target.in_block() => {
+            opt.running = to;
+            super::ours(def.target, to.map(|i| def.choices[i].value));
+            if w == When::Now { "at once, by the layer" } else { "at the title's frame reset" }.to_owned()
+        }
+        When::Now | When::Reset => {
+            opt.queued = Some(to);
+            QUEUED.store(true, std::sync::atomic::Ordering::Release);
+            "at once".to_owned()
+        }
+        When::Start(why) => format!("at the next start ({why})"),
+    };
+    println!("settings       F1 (TodoVice): {} {} -> {}, {when}", def.key, was, opt.text(to));
+}
+
 fn change(s: &mut State, o: usize, to: Pick) {
     let opt = &mut s.opts[o];
     if opt.wanted == to {

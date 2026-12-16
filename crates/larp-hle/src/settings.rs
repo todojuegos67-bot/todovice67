@@ -597,6 +597,50 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
         live: false,
         applied: false,
     });
+    watch_file();
+}
+
+/// TodoVice 67: vigila settings.ini; lo que cambie el menú F1 del lanzador se aplica en la partida al momento.
+fn watch_file() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("todovice-settings".into()).spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let path = match state().as_ref() {
+            Some(s) => s.path.clone(),
+            None => continue,
+        };
+        let Ok(Some(text)) = read_settings(&path) else { continue };
+        let mut guard = state();
+        let Some(s) = guard.as_mut() else { continue };
+        if text == s.file.text() {
+            continue;
+        }
+        let fresh = file::File::parse(&text);
+        let mut picks: Vec<(usize, Pick)> = Vec::new();
+        for (o, opt) in s.opts.iter().enumerate() {
+            if opt.env.is_some() || opt.def.at_launch() {
+                continue;
+            }
+            let mut pick: Pick = None;
+            for e in fresh.entries() {
+                if e.key == opt.def.key {
+                    if let Some(p) = parse(opt.def, e.value) {
+                        pick = p;
+                    }
+                }
+            }
+            if pick != opt.wanted {
+                picks.push((o, pick));
+            }
+        }
+        s.file = fresh;
+        for (o, pick) in picks {
+            menu::apply_external(s, o, pick);
+        }
+    });
 }
 
 /// The output size this run asks for (the environment's); `None` where the

@@ -23,6 +23,21 @@ const SN: [string, string][] = [['true', 'Sí'], ['false', 'No']]
 const NS: [string, string][] = [['false', 'No'], ['true', 'Sí']]
 
 // Todas las opciones de VODKA, ordenadas por apartados y en español.
+const modoF1 = location.hash === '#f1'
+const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
+const EN: Record<string, string> = {
+  'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
+  'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Perfil base': 'Base profile',
+  'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
+  'Alto': 'High', 'Ultra': 'Ultra', 'Predeterminado': 'Default', 'Límite de FPS': 'FPS limit', 'Sin límite': 'Unlimited', 'Sí': 'Yes', 'No': 'No',
+  'Cerrar (F1 / Esc)': 'Close (F1 / Esc)', 'Se aplica al momento': 'Applies at once', 'Al reiniciar el juego': 'On next game start',
+  'Iconos de botones': 'Button prompts', 'Automático': 'Automatic', 'Teclado': 'Keyboard', 'Sensibilidad del ratón': 'Mouse sensitivity',
+  'Invertir eje Y': 'Invert Y axis', 'Correr': 'Sprint', 'Pulsar': 'Press', 'Mantener': 'Hold', 'Toques': 'Taps', 'Mantener (alt.)': 'Hold (alt.)',
+  'Conducir con teclado': 'Keyboard driving', 'Rueda cambia de arma': 'Wheel switches weapon', 'Puntería 1:1 con ratón': '1:1 mouse aim',
+  'Asignar teclas': 'Key bindings', 'Cambiar teclas': 'Change keys', 'Opciones': 'Options', 'Preset ': 'Preset ', ' aplicado.': ' applied.',
+}
+const trad = (es: string) => (ingles ? EN[es] ?? es : es)
+
 type Pestana = 'graficos' | 'pantalla' | 'teclado' | 'juego' | 'avanzado'
 const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[] = [
   { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
@@ -105,6 +120,18 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
   ] },
 ]
 
+// Menú F1 (dentro del juego): pocas opciones, las que se notan.
+const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[] = [
+  { id: 'f1-graf', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
+    A('texture_quality', 'Texturas'), A('directional_shadow_quality', 'Sombras'), A('lighting_quality', 'Iluminación'),
+    A('reflection_quality', 'Reflejos'), A('draw_scale', 'Distancia de dibujado'), A('motion_blur', 'Desenfoque de movimiento'),
+  ] },
+  { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'pantalla', filas: [
+    A('upscaler', 'Reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
+    A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (Reflex)'),
+  ] },
+]
+
 // Presets gráficos: NO tocan el reescalador, su calidad ni la frame generation (los elige el jugador).
 const calidades = ['texture_quality', 'directional_shadow_quality', 'local_shadow_quality', 'lighting_quality',
   'reflection_quality', 'volumetrics_quality', 'water_quality', 'particle_quality'] as const
@@ -168,8 +195,8 @@ function filaHtml(f: Fila): string {
   }
   const def = s.defs.get(f.key)
   if (!def) return ''
-  const ops: [string, string][] = [['default', texto('default')], ...def.choices.map(c => [c, texto(c)] as [string, string])]
-  return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(f.nombre)}</span>
+  const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, ingles ? c : texto(c)] as [string, string])]
+  return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
     <select data-ajuste="${f.key}">${opcionesSelect(valor(f.key), ops)}</select></label>`
 }
 
@@ -228,7 +255,33 @@ function presetActual(): string {
   return 'personalizado'
 }
 
+function pintarF1(): void {
+  const app = document.getElementById('app')!
+  const tabs: [Pestana, string][] = [['graficos', trad('Gráficos')], ['pantalla', trad('Pantalla')], ['teclado', trad('Teclado y ratón')]]
+  if (!tabs.some(([id]) => id === s.pestana)) s.pestana = 'graficos'
+  app.innerHTML = `<div class="tv-f1-velo"></div>
+  <aside class="tv-cajon tv-f1">
+    <div class="tv-cajon-cab"><b>TodoVice 67 · ${trad('Opciones')}</b><button id="tv-f1-cerrar" aria-label="${trad('Cerrar (F1 / Esc)')}">✕</button></div>
+    <label class="tv-fila tv-preset"><span>${trad('Preset gráfico')}</span>
+      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, trad(p.nombre)] as [string, string]), ['personalizado', trad('Personalizado')]])}</select></label>
+    <nav class="tv-pestanas">${tabs.map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
+    <div class="tv-cajon-cuerpo">
+      ${gruposF1.filter(g => g.pestana === s.pestana).map(g => `<details class="tv-grupo" open><summary>${esc(trad(g.titulo))}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
+      ${s.pestana === 'teclado' ? tecladoHtml().replace('<details class="tv-grupo">', '<details class="tv-grupo" open>') : ''}
+    </div>
+    <div class="tv-f1-pie">${trad('Se aplica al momento')} · F1 / Esc</div>
+  </aside>
+  <div class="tv-aviso" id="tv-aviso" hidden></div>`
+  const cerrar = () => void invoke('menu_f1', { visible: false })
+  $('tv-f1-cerrar')!.onclick = cerrar
+  document.querySelector<HTMLElement>('.tv-f1-velo')!.onclick = cerrar
+  $<HTMLSelectElement>('tv-preset')!.onchange = e => aplicarPreset((e.target as HTMLSelectElement).value)
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-pestana]')) b.onclick = () => { s.pestana = b.dataset.pestana as Pestana; pintarF1() }
+  conectarFilas()
+}
+
 function pintar(): void {
+  if (modoF1) { pintarF1(); return }
   const app = document.getElementById('app')!
   const listo = !!s.config.paths.gameDir
   const enMarcha = !!s.proceso?.active
@@ -424,6 +477,38 @@ function aplicarPreset(id: string): void {
     .catch(e => aviso(String(e), true))
 }
 
+function conectarFilas(): void {
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-ajuste]')) {
+    sel.onchange = () => void guardarAjustes({ [sel.dataset.ajuste!]: sel.value })
+      .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
+      .catch(e => aviso(String(e), true))
+  }
+  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-lanz]')) {
+    sel.onchange = () => {
+      const k = sel.dataset.lanz!
+      const antes = (s.config.launch as unknown as Record<string, unknown>)[k]
+      const v: unknown = typeof antes === 'boolean' ? sel.value === 'true' : typeof antes === 'number' ? Number(sel.value) : sel.value
+      ;(s.config.launch as unknown as Record<string, unknown>)[k] = v
+      void guardarConfig().then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
+        .catch(e => aviso(String(e), true))
+    }
+  }  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-tecla]')) {
+    sel.onchange = () => {
+      if (!s.teclas?.bindings) return
+      const k = sel.dataset.tecla as keyof Bindings
+      ;(s.teclas.bindings as unknown as Record<string, unknown>)[k] = sel.value === 'true' ? true : sel.value === 'false' ? false : sel.value
+      void guardarTeclas().catch(e => aviso(String(e), true))
+    }
+  }
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[data-tecla-num]')) {
+    r.onchange = () => {
+      if (!s.teclas?.bindings) return
+      ;(s.teclas.bindings as unknown as Record<string, unknown>)[r.dataset.teclaNum!] = Number(r.value)
+      void guardarTeclas().catch(e => aviso(String(e), true))
+    }
+  }
+}
+
 function conectar(): void {
   $('tv-act-buscar')!.onclick = () => void (s.actualizacion?.updateAvailable ? instalarActualizacion() : buscarActualizacion(true))
   const ai = $('tv-act-instalar'); if (ai) ai.onclick = () => void instalarActualizacion()
@@ -447,50 +532,27 @@ function conectar(): void {
   const ta = $('tv-teclas-avanzado'); if (ta) ta.onclick = abrirAvanzado
   if ($('tv-partidas')) $('tv-partidas')!.onclick = () => void invoke('open_saves_folder', { dataDir: s.config.paths.dataDir, backupId: null }).catch(e => aviso(String(e), true))
   if ($('tv-copia')) $('tv-copia')!.onclick = () => void invoke('backup_saves', { dataDir: s.config.paths.dataDir }).then(() => aviso('Copia de seguridad hecha.')).catch(e => aviso(String(e), true))
-  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-tecla]')) {
-    sel.onchange = () => {
-      if (!s.teclas?.bindings) return
-      const k = sel.dataset.tecla as keyof Bindings
-      ;(s.teclas.bindings as unknown as Record<string, unknown>)[k] = sel.value === 'true' ? true : sel.value === 'false' ? false : sel.value
-      void guardarTeclas().catch(e => aviso(String(e), true))
-    }
-  }
-  for (const r of document.querySelectorAll<HTMLInputElement>('input[data-tecla-num]')) {
-    r.onchange = () => {
-      if (!s.teclas?.bindings) return
-      ;(s.teclas.bindings as unknown as Record<string, unknown>)[r.dataset.teclaNum!] = Number(r.value)
-      void guardarTeclas().catch(e => aviso(String(e), true))
-    }
-  }
   $('tv-avanzado')!.onclick = () => { try { localStorage.setItem('tv67.avanzado', '1') } catch { /* sesión */ } location.reload() }
-  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-ajuste]')) {
-    sel.onchange = () => void guardarAjustes({ [sel.dataset.ajuste!]: sel.value })
-      .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
-      .catch(e => aviso(String(e), true))
-  }
-  for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-lanz]')) {
-    sel.onchange = () => {
-      const k = sel.dataset.lanz!
-      const antes = (s.config.launch as unknown as Record<string, unknown>)[k]
-      const v: unknown = typeof antes === 'boolean' ? sel.value === 'true' : typeof antes === 'number' ? Number(sel.value) : sel.value
-      ;(s.config.launch as unknown as Record<string, unknown>)[k] = v
-      void guardarConfig().then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
-        .catch(e => aviso(String(e), true))
-    }
-  }
+  conectarFilas()
+
 }
 
 async function iniciar(): Promise<void> {
-  document.body.classList.add('tv-inicio')
+  if (modoF1) {
+    document.documentElement.classList.add('tv-modo-f1')
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') void invoke('menu_f1', { visible: false }) })
+  }
+  if (!modoF1) document.body.classList.add('tv-inicio')
   window.setTimeout(() => document.body.classList.remove('tv-inicio'), 1600)
   const capa = document.createElement('div')
+  if (modoF1) capa.hidden = true
   capa.className = 'tv-fondo'
   capa.innerHTML = `<canvas id="tv-lienzo"></canvas><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-viñeta"></div>`
   document.body.prepend(capa)
   void fondoVivo(capa.querySelector('canvas')!, fondo, mascaras).then(ok => {
     if (!ok) capa.insertAdjacentHTML('afterbegin', `<img src="${fondo}" alt="">`)
   })
-  void getCurrentWindow().setFullscreen(true).catch(() => { pantallaCompleta = false })
+  if (!modoF1) void getCurrentWindow().setFullscreen(true).catch(() => { pantallaCompleta = false })
   window.addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); void alternarPantalla() } })
   await listen<ProcessStatus>('process-status', ({ payload }) => {
     const antes = s.proceso
@@ -553,7 +615,7 @@ async function iniciar(): Promise<void> {
     try { localStorage.setItem('tv67.defectos', '1') } catch { /* sesión */ }
   }
   pintar()
-  if (!s.config.paths.gameDir) {
+  if (!modoF1 && !s.config.paths.gameDir) {
     aviso('Buscando GTA VI en tus discos…')
     if (await buscarJuego()) aviso('GTA VI encontrado en ' + s.config.paths.gameDir)
     else aviso('No encuentro GTA VI. Pulsa JUGAR y elige su carpeta.')
@@ -561,7 +623,7 @@ async function iniciar(): Promise<void> {
   await cargarTeclas()
   pintar()
   void comprobarComponentes(false)
-  window.setTimeout(() => void buscarActualizacion(false), 1500)
+  if (!modoF1) window.setTimeout(() => void buscarActualizacion(false), 1500)
   invoke<Hardware>('hardware_info').then(h => { s.hardware = h }).catch(() => {})
 }
 

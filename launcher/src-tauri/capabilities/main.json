@@ -3,7 +3,8 @@
   "identifier": "main",
   "windows": [
     "main",
-    "metricas"
+    "metricas",
+    "menu-f1"
   ],
   "permissions": [
     "core:default",

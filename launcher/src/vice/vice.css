@@ -198,3 +198,14 @@ select:focus { box-shadow: 0 0 0 2px rgba(255,63,164,.5), 0 0 18px rgba(255,63,1
   background: rgba(255,255,255,.05); color: var(--tv-suave); font: 700 13px "Segoe UI", sans-serif; cursor: pointer; transition: background .2s, color .2s; }
 .tv-pestanas button:hover { background: rgba(255,63,164,.14); color: var(--tv-texto); }
 .tv-pestanas button.activa { background: rgba(255,63,164,.22); color: var(--tv-oro); border-color: rgba(255,140,210,.35); }
+
+/* ======== Menú F1 dentro del juego (mismo estilo que el lanzador) ======== */
+html.tv-modo-f1, html.tv-modo-f1 body, html.tv-modo-f1 #app { background: transparent !important; }
+.tv-f1-velo { position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(20,6,32,.55), rgba(20,6,32,.78)); animation: tv-aparece-velo .25s ease-out both; }
+@keyframes tv-aparece-velo { from { opacity: 0; } }
+.tv-cajon.tv-f1 { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); width: min(560px, 92vw); max-height: 86vh;
+  animation: tv-entra-f1 .32s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes tv-entra-f1 { from { opacity: 0; transform: translate(-50%, -46%) scale(.97); } }
+.tv-f1 .tv-preset { margin: 10px 12px 0; }
+.tv-f1-pie { padding: 8px 14px 12px; font-size: 12px; color: var(--tv-suave); text-align: center; opacity: .8; }
+html.tv-modo-f1 .tv-aviso { position: fixed; left: 50%; bottom: 6%; transform: translateX(-50%); }

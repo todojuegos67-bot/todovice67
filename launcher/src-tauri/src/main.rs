@@ -699,6 +699,7 @@ fn main() {
             bootstrap,
             metricas::metricas_muestra,
             metricas::metricas_juego,
+            metricas::menu_f1,
             platform::check_setup,
             platform::install_compiler_ipc,
             platform::import_launcher_settings,
