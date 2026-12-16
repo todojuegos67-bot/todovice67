@@ -21,6 +21,7 @@ param(
     [Parameter(Mandatory)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
+trap { Write-Host "FSR 4 ERROR: $($_.Exception.Message)"; Write-Host $_.InvocationInfo.PositionMessage; break }
 $commit = '01446e6a74888bf349652fcf2cbf5f642d30c2bf'
 $stamp = "todovice-fsr4-int8 v1 $commit"
 $stampFile = Join-Path $Out 'TODOVICE-FSR4.txt'
@@ -87,19 +88,19 @@ $inc = @('-I', (Join-Path $fx 'api\internal\dx12'), '-I', (Join-Path $fsr4 'dx12
 $common = @('-deps=gcc', '-enable-16bit-types', '-HV', '2021', '-O3', '-T', 'cs_6_6', '-no-warnings', '-embed-arguments', '-reflection')
 $model = @('-DNUM_MODEL_CHANNELS=7', '-DRFM_CHANNELS=4', '-DFILTER_CHANNELS=4', '-DRFM_ACTIVATION=RfmActivation_Sigmoid', '-DNETWORK_DATA_TYPE=float16_t', '-DCHANNEL_ORDER=1', '-DWMMA_ENABLED=0')
 $presets = 'native', 'quality', 'balanced', 'performance', 'drs', 'ultraperf'
-$jobs = New-Object System.Collections.Generic.List[object]
+$jobs = @()
 foreach ($q in $presets) {
     $dir = Join-Path $fsr4 "internal\shaders\fsr4_model_v07_i8_$q"
-    $jobs.Add(@("-name=fsr4_model_v07_i8_${q}_0", "-output=$scOut", '-E', 'main') + $model +
+    $jobs += ,(@("-name=fsr4_model_v07_i8_${q}_0", "-output=$scOut", '-E', 'main') + $model +
         @('-DFFX_MLSR_DEPTH_INVERTED={0,1}', '-DFFX_MLSR_LOW_RES_MV={0,1}', '-DFFX_MLSR_AUTOEXPOSURE_ENABLED={0,1}',
           '-DFFX_MLSR_COLORSPACE={0,1,2,3}', '-DFFX_MLSR_JITTERED_MOTION_VECTORS={0,1}', '-DFFX_MLSR_RESOLUTION={0,1,2}') +
         $common + $inc + @((Join-Path $dir 'pre.hlsl')))
-    $jobs.Add(@("-name=fsr4_model_v07_i8_${q}_13", "-output=$scOut", '-E', 'main') + $model +
+    $jobs += ,(@("-name=fsr4_model_v07_i8_${q}_13", "-output=$scOut", '-E', 'main') + $model +
         @('-DFFX_MLSR_COLORSPACE={0,1,2,3}', '-DFFX_MLSR_AUTOEXPOSURE_ENABLED={0,1}', '-DFFX_MLSR_RESOLUTION={0,1,2}', '-DFFX_DEBUG_VISUALIZE={0,1}') +
         $common + $inc + @((Join-Path $dir 'post.hlsl')))
     foreach ($res in 1080, 2160, 4320) {
         foreach ($pass in 1..12) {
-            $jobs.Add(@("-name=fsr4_model_v07_i8_${q}_${res}_$pass", "-output=$scOut", "-DMLSR_PASS_$pass=1",
+            $jobs += ,(@("-name=fsr4_model_v07_i8_${q}_${res}_$pass", "-output=$scOut", "-DMLSR_PASS_$pass=1",
                 '-E', "fsr4_model_v07_i8_pass$pass") + $common + $inc + @((Join-Path $dir "passes_$res.hlsl")))
         }
     }
@@ -107,23 +108,30 @@ foreach ($q in $presets) {
 $quote = { param($a) if ($a -match '[\s"]') { '"' + $a.Replace('"', '\"') + '"' } else { $a } }
 $width = [Math]::Min(12, [Math]::Max(2, [Environment]::ProcessorCount))
 Write-Host "FSR 4: compilando $($jobs.Count) shaders INT8 con $width procesos a la vez..."
-$running = New-Object System.Collections.Generic.List[object]
+$running = @()
 $failed = 0
 $i = 0
 foreach ($job in $jobs) {
     while ($running.Count -ge $width) {
         Start-Sleep -Milliseconds 200
-        foreach ($p in @($running)) { if ($p.HasExited) { if ($p.ExitCode) { $failed++ }; [void]$running.Remove($p) } }
+        $still = @()
+        foreach ($p in $running) { if ($p.HasExited) { if ($p.ExitCode -ne 0) { $failed++ } } else { $still += $p } }
+        $running = $still
     }
     $i++
-    $argLine = ($job | ForEach-Object { & $quote $_ }) -join ' '
-    $proc = Start-Process -FilePath $sc -ArgumentList $argLine -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $Work "sc-$i.log") -RedirectStandardError (Join-Path $Work "sc-$i.err")
-    $null = $proc.Handle  # keeps ExitCode readable after the process ends
-    $running.Add($proc)
+    $argLine = (@($job) | ForEach-Object { & $quote ([string]$_) }) -join ' '
+    $log = Join-Path $Work "sc-$i.log"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $env:ComSpec
+    $psi.Arguments = '/d /c "' + '"' + $sc + '" ' + $argLine + ' > "' + $log + '" 2>&1"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $running += $proc
 }
-foreach ($p in $running) { $p.WaitForExit(); if ($p.ExitCode) { $failed++ } }
+foreach ($p in $running) { $p.WaitForExit(); if ($p.ExitCode -ne 0) { $failed++ } }
 if ($failed) {
-    Get-ChildItem -LiteralPath $Work -Filter 'sc-*.err' | Where-Object Length -gt 0 | Select-Object -First 3 | ForEach-Object { Get-Content -LiteralPath $_.FullName -TotalCount 20 }
+    Get-ChildItem -LiteralPath $Work -Filter 'sc-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'error' } | Select-Object -First 3 | ForEach-Object { Get-Content -LiteralPath $_.FullName -TotalCount 20 }
     throw "FSR 4: $failed shaders INT8 no compilaron"
 }
 
