@@ -486,6 +486,16 @@ fn available_fsr() -> Result<u32, String> {
         return Err("AMD's FidelityFX runtime offers no frame generation on this card".to_owned());
     }
     let _ = FSR_VERSIONS.set(versions);
+    // TodoVice 67: our own build of AMD's frame generation (the Demon's Souls
+    // port's multi frame generation patch, scripts/build-fsr4.ps1) generates up
+    // to 3 frames to each of the title's (4x); it leaves TODOVICE-MFG.txt beside it.
+    let ours = std::env::var_os("LARP_FSR_PATH")
+        .map(|dir| std::path::Path::new(&dir).join("TODOVICE-MFG.txt").is_file())
+        .unwrap_or(false);
+    if ours {
+        tracing::info!("FSR frame generation: TodoVice 67 build, up to 3 generated to each frame (4x)");
+        return Ok(3);
+    }
     Ok(FSR_MOST)
 }
 
@@ -1742,7 +1752,7 @@ pub(crate) fn present(
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
                     picture: &pictures.kept,
-                    output: &pictures.generated[0],
+                    outputs: &pictures.generated,
                     size,
                     format,
                     render: inputs.render,

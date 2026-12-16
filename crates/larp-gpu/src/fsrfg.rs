@@ -299,7 +299,9 @@ pub(crate) struct Frame<'a> {
     /// The title's picture, in the same state; and the generated one's
     /// texture, in the state of unordered access. Each is left as it was.
     pub picture: &'a ID3D12Resource,
-    pub output: &'a ID3D12Resource,
+    /// One target for each frame to generate, earliest first (1 to 4; 2 or
+    /// more only with TodoVice 67's own build of AMD's runtime).
+    pub outputs: &'a [ID3D12Resource],
     pub size: [u32; 2],
     pub format: DXGI_FORMAT,
     pub render: [u32; 2],
@@ -358,6 +360,9 @@ impl Context {
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
+        if f.outputs.is_empty() {
+            return Err("no target for a generated frame".to_owned());
+        }
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         if ffx::device_removed() {
             return Err("the host device is removed".to_owned());
@@ -370,7 +375,7 @@ impl Context {
             dims(f.depth),
             dims(f.vectors),
             dims(f.picture),
-            dims(f.output),
+            dims(&f.outputs[0]),
         );
         if let Some(why) = unfit {
             return Err(format!("the frame is not given to the context: {why}"));
@@ -427,14 +432,17 @@ impl Context {
             return Err(format!("the preparation returned FidelityFX {result}"));
         }
         let mut outputs = [Resource::NONE; 4];
-        outputs[0] = ffx::resource(f.output, ffx::STATE_UNORDERED_ACCESS);
+        let count = f.outputs.len().clamp(1, 4);
+        for (slot, target) in outputs.iter_mut().zip(f.outputs.iter().take(count)) {
+            *slot = ffx::resource(target, ffx::STATE_UNORDERED_ACCESS);
+        }
         let (transfer, luminance) = transfer_and_luminance(f.format);
         let generate = Generate {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION),
             list: list.as_raw(),
             picture: ffx::resource(f.picture, ffx::STATE_COMPUTE_READ),
             outputs,
-            count: 1,
+            count: count as u32,
             reset: f.reset,
             transfer,
             luminance,

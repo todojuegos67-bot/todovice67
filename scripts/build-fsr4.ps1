@@ -23,7 +23,7 @@ param(
 $ErrorActionPreference = 'Stop'
 trap { Write-Host "FSR 4 ERROR: $($_.Exception.Message)"; Write-Host $_.InvocationInfo.PositionMessage; break }
 $commit = '01446e6a74888bf349652fcf2cbf5f642d30c2bf'
-$stamp = "todovice-fsr4-int8 v1 $commit"
+$stamp = "todovice-fsr4-int8+mfg v2 $commit"
 $stampFile = Join-Path $Out 'TODOVICE-FSR4.txt'
 
 if ((Test-Path -LiteralPath (Join-Path $Out 'amd_fidelityfx_upscaler_dx12.dll')) -and
@@ -47,6 +47,11 @@ if ($LASTEXITCODE) { throw "git checkout $commit fallo" }
 git -C $sdk clean -fdx -q
 
 $fx = Join-Path $sdk 'Kits\FidelityFX'
+
+# --- Patch: AMD frame generation x2/x3/x4 (the Demon's Souls port's multi frame generation) ---
+$mfgPatch = Join-Path $PSScriptRoot 'fsr-mfg.patch'
+git -C $sdk apply --whitespace=nowarn $mfgPatch
+if ($LASTEXITCODE) { throw 'parche de frame generation x4 (fsr-mfg.patch) no se pudo aplicar' }
 $fsr4 = Join-Path $fx 'upscalers\fsr4'
 
 # --- Patch: FSR 4 on every card that can run the INT8 model -----------------
@@ -156,13 +161,19 @@ if ($code) { throw "FSR 4: MSBuild fallo ($code)" }
 $dll = Join-Path $fx 'upscalers\dx12\x64\Release\amd_fidelityfx_upscaler_dx12.dll'
 if (-not (Test-Path -LiteralPath $dll)) { throw "FSR 4: no aparece $dll" }
 
+$fgSln = Join-Path $fx 'framegeneration\dx12\amd_fidelityfx_framegeneration_dx12_2022.sln'
+& $msbuild $fgSln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:VcpkgEnableManifest=false
+if ($LASTEXITCODE) { throw "Frame generation x4: MSBuild fallo ($LASTEXITCODE)" }
+$fgDll = Join-Path $fx 'framegeneration\dx12\x64\Release\amd_fidelityfx_framegeneration_dx12.dll'
+if (-not (Test-Path -LiteralPath $fgDll)) { throw "Frame generation x4: no aparece $fgDll" }
+
 # --- Install -----------------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Copy-Item -LiteralPath $dll -Destination $Out -Force
-foreach ($name in 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_framegeneration_dx12.dll') {
-    Copy-Item -LiteralPath (Join-Path $fx "signedbin\$name") -Destination $Out -Force
-}
+Copy-Item -LiteralPath $fgDll -Destination $Out -Force
+Copy-Item -LiteralPath (Join-Path $fx 'signedbin\amd_fidelityfx_loader_dx12.dll') -Destination $Out -Force
+Set-Content -LiteralPath (Join-Path $Out 'TODOVICE-MFG.txt') -Value 'AMD frame generation x2/x3/x4 (TodoVice 67)'
 $license = Join-Path $fx 'license.txt'
 if (Test-Path -LiteralPath $license) { Copy-Item -LiteralPath $license -Destination (Join-Path $Out 'LICENSE-AMD.txt') -Force }
 Set-Content -LiteralPath $stampFile -Value $stamp
-Write-Host "FSR 4 (INT8, todas las graficas): listo en $Out"
+Write-Host "FSR 4 (INT8, todas las graficas) y frame generation AMD x4: listo en $Out"

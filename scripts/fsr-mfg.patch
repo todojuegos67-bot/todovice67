@@ -1,0 +1,255 @@
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/ffx_frameinterpolation.h b/Kits/FidelityFX/framegeneration/fsr3/include/ffx_frameinterpolation.h
+index d75f418..f6461f5 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/ffx_frameinterpolation.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/ffx_frameinterpolation.h
+@@ -346,6 +346,11 @@ typedef struct FfxFrameInterpolationDispatchDescription {
+     FfxApiResource                         reconstructedPrevDepth;             ///< The reconstructed depth buffer data
+ 
+     FfxApiResource                         distortionField;                    ///< A resource containing distortion offset data used when distortion post effects are enabled.
++
++    // TodoVice 67 multi frame generation: when numInterpolatedFrames > 1, frame k (0-based) is generated at t = (k + 1) / (numInterpolatedFrames + 1)
++    // into output (k == 0) or additionalOutputs[k - 1]. 0 or 1 keeps the stock single frame at t = 0.5.
++    uint32_t                               numInterpolatedFrames;
++    FfxApiResource                         additionalOutputs[3];
+ } FfxFrameInterpolationDispatchDescription;
+ 
+ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext* context, const FfxFrameInterpolationDispatchDescription* params);
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation.h
+index 4612496..b4e6448 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation.h
+@@ -99,10 +99,10 @@ void computeInterpolatedColor(FfxUInt32x2 iPxPos, out FfxFloat32x3 fInterpolated
+     // Binarize disucclusion factor
+     FfxFloat32x2 fDisocclusionFactor = FfxFloat32x2(FFX_EQUAL(ffxSaturate(SampleDisocclusionMask(fLrUvInInterpolationRect).xy), FfxFloat32x2(1.0, 1.0)));
+ 
+-    InterpolationSourceColor fPrevColorGame = SampleTextureBilinear(false, fUvInScreenSpace, +gameMv.fMotionVector * fUvLetterBoxScale, DisplaySize()); // Get in previous frame buffer, the color of interpolated pixel
++    InterpolationSourceColor fPrevColorGame = SampleTextureBilinear(false, fUvInScreenSpace, +gameMv.fMotionVector * PreviousVectorScale() * fUvLetterBoxScale, DisplaySize()); // Get in previous frame buffer, the color of interpolated pixel
+     InterpolationSourceColor fCurrColorGame = SampleTextureBilinear(true, fUvInScreenSpace, -gameMv.fMotionVector * fUvLetterBoxScale, DisplaySize()); // Get color in current framebuffer, of color of interpolated pixel
+ 
+-    InterpolationSourceColor fPrevColorOF = SampleTextureBilinear(false, fUvInScreenSpace, +ofMv.fMotionVector * fUvLetterBoxScale, DisplaySize());
++    InterpolationSourceColor fPrevColorOF = SampleTextureBilinear(false, fUvInScreenSpace, +ofMv.fMotionVector * PreviousVectorScale() * fUvLetterBoxScale, DisplaySize());
+     InterpolationSourceColor fCurrColorOF = SampleTextureBilinear(true, fUvInScreenSpace, -ofMv.fMotionVector * fUvLetterBoxScale, DisplaySize());
+ 
+     FfxFloat32 fDisoccludedFactor = 0.0f;
+@@ -115,9 +115,10 @@ void computeInterpolatedColor(FfxUInt32x2 iPxPos, out FfxFloat32x3 fInterpolated
+         // Inpaint in bi-directional disocclusion areas
+         updateInPaintingWeight(fInPaintingWeight, FfxFloat32(length(fDisocclusionFactor) <= FFX_FRAMEINTERPOLATION_EPSILON));
+ 
+-        FfxFloat32 t = 0.5f;
+-        t += 0.5f * (1 - (fDisocclusionFactor.x));
+-        t -= 0.5f * (1 - (fDisocclusionFactor.y));
++        const FfxFloat32 fT = InterpolationFactor();
++        FfxFloat32 t = fT;
++        t += (1.0f - fT) * (1 - (fDisocclusionFactor.x));
++        t -= fT * (1 - (fDisocclusionFactor.y));
+         // Say if fDisocclusionFactor.x is 1 and fDisocclusionFactor.y = 0, then t will be 0. fInterpolatedColor will be entirely from fPrevColorGame 
+         fInterpolatedColor = ffxLerp(fPrevColorGame.fRaw, fCurrColorGame.fRaw, ffxSaturate(t));
+         fDisoccludedFactor = ffxSaturate(1 - ffxMin(fDisocclusionFactor.x, fDisocclusionFactor.y));
+@@ -138,11 +139,11 @@ void computeInterpolatedColor(FfxUInt32x2 iPxPos, out FfxFloat32x3 fInterpolated
+ 
+     {
+ 
+-        FfxFloat32 ofT = 0.5f;
++        FfxFloat32 ofT = InterpolationFactor();
+ 
+         if (fPrevColorOF.fBilinearWeightSum > 0 && fCurrColorOF.fBilinearWeightSum > 0)
+         {
+-            ofT = 0.5f;
++            ofT = InterpolationFactor();
+         }
+         else if (fPrevColorOF.fBilinearWeightSum > 0)
+         {
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_hlsl.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_hlsl.h
+index d501b6b..0307e3c 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_hlsl.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_hlsl.h
+@@ -77,12 +77,25 @@
+ 
+         FfxFloat32x2    minMaxLuminance;
+         FfxFloat32      fTanHalfFOV;
+-        FfxInt32        _pad1;
++        FfxFloat32      interpolationFactor;
+ 
+         FfxFloat32x2    fJitter;
+         FfxFloat32x2    fMotionVectorScale;
+     }
+ 
++    // TodoVice 67 MFG: interpolated time t (0 = previous frame, 1 = current frame); stock FSR 3.1 is always 0.5
++    FfxFloat32 InterpolationFactor()
++    {
++        return interpolationFactor;
++    }
++
++    // Vector fields store the offset from the interpolated pixel towards the current frame, (1 - t) * motion vector.
++    // The offset towards the previous frame is that vector times t / (1 - t), exactly 1 at t = 0.5.
++    FfxFloat32 PreviousVectorScale()
++    {
++        return InterpolationFactor() / (1.0f - InterpolationFactor());
++    }
++
+     const FfxFloat32x2 Jitter()
+     {
+         return fJitter;
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_common.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_common.h
+index 88a3bd8..d7b5752 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_common.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_common.h
+@@ -363,7 +363,7 @@ void LoadInpaintedGameFieldMv(FfxFloat32x2 fUv, out VectorFieldEntry vfElement)
+     }
+ 
+     vfElement.bNegOutside = !IsUvInside(fUv - vfElement.fMotionVector);
+-    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector);
++    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector * PreviousVectorScale());
+     vfElement.fVelocity   = length(vfElement.fMotionVector);
+ }
+ #endif
+@@ -410,7 +410,7 @@ void SampleOpticalFlowMotionVectorField(FfxFloat32x2 fUv, out VectorFieldEntry v
+     }
+ 
+     vfElement.bNegOutside = !IsUvInside(fUv - vfElement.fMotionVector);
+-    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector);
++    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector * PreviousVectorScale());
+     vfElement.fVelocity   = length(vfElement.fMotionVector);
+ }
+ #endif
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h
+index 2060981..10d36b5 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h
+@@ -125,7 +125,7 @@ void computeDisocclusionMask(FfxInt32x2 iPxPos)
+     VectorFieldEntry gameMv;
+     LoadInpaintedGameFieldMv(fDepthUv, gameMv);
+ 
+-    const FfxFloat32 fDepthClipInterpolatedToPrevious   = 1.0f - ComputeDepthClip(0, fDepthUv + gameMv.fMotionVector, fDilatedDepth);
++    const FfxFloat32 fDepthClipInterpolatedToPrevious   = 1.0f - ComputeDepthClip(0, fDepthUv + gameMv.fMotionVector * PreviousVectorScale(), fDilatedDepth);
+     const FfxFloat32 fDepthClipInterpolatedToCurrent    = 1.0f - ComputeDepthClip(1, fDepthUv - gameMv.fMotionVector, fDilatedDepth);
+     FfxFloat32x2 fDisocclusionMask = FfxFloat32x2(fDepthClipInterpolatedToPrevious, fDepthClipInterpolatedToCurrent);
+ 
+@@ -133,7 +133,7 @@ void computeDisocclusionMask(FfxInt32x2 iPxPos)
+ 
+     // Avoid false disocclusion if primary game vector pointer outside screen area
+     const FfxFloat32x2 fSrcMotionVector   = gameMv.fMotionVector * 2.0f;
+-    const FfxInt32x2   iSamplePosPrevious = FfxInt32x2((fDepthUv + fSrcMotionVector) * RenderSize());
++    const FfxInt32x2   iSamplePosPrevious = FfxInt32x2((fDepthUv + fSrcMotionVector * PreviousVectorScale()) * RenderSize());
+     fDisocclusionMask.x = ffxSaturate(fDisocclusionMask.x + FfxFloat32(!IsOnScreen(iSamplePosPrevious, RenderSize())));
+ 
+     const FfxInt32x2 iSamplePosCurrent = FfxInt32x2((fDepthUv - fSrcMotionVector) * RenderSize());
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
+index 612d3c2..d80f67b 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
+@@ -45,7 +45,7 @@ void computeGameFieldMvs(FfxInt32x2 iPxPos)
+ 
+     const FfxFloat32 fDepthSample = LoadDilatedDepth(iPxPos + iDistortionPixelOffset);
+     const FfxFloat32x2 fGameMotionVector = LoadDilatedMotionVector(iPxPos + iDistortionPixelOffset);
+-    const FfxFloat32x2 fMotionVectorHalf = fGameMotionVector * 0.5f;
++    const FfxFloat32x2 fMotionVectorHalf = fGameMotionVector * (1.0f - InterpolationFactor());
+     const FfxFloat32x2 fInterpolatedLocationUv = fUvInScreenSpace + fMotionVectorHalf;
+ 
+     const FfxFloat32 fViewSpaceDepth = ConvertFromDeviceDepthToViewSpace(fDepthSample);
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h
+index e23fcf6..b23b172 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h
+@@ -28,7 +28,7 @@ void computeOpticalFlowFieldMvs(FfxUInt32x2 dtID, FfxFloat32x2 fOpticalFlowVecto
+     FfxFloat32x2 fUv = FfxFloat32x2(FfxFloat32x2(dtID)+0.5f) / GetOpticalFlowSize2();
+ 
+     const FfxFloat32 scaleFactor = 1.0f;
+-    FfxFloat32x2 fMotionVectorHalf = fOpticalFlowVector * 0.5f;
++    FfxFloat32x2 fMotionVectorHalf = fOpticalFlowVector * (1.0f - InterpolationFactor());
+ 
+     // pixel position in current frame + fOpticalFlowVector-> pixel position in previous frame
+     FfxFloat32x3 prevBackbufferCol = SamplePreviousBackbuffer(fUv + fOpticalFlowVector).xyz; // returns previous backbuffer color of current frame pixel position in previous frame
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
+index 3c4983e..2e60533 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
+@@ -57,7 +57,7 @@ void reconstructPreviousDepth(FfxInt32x2 iPxPos)
+     FfxFloat32x2 fMotionVector = LoadDilatedMotionVector(iPxPos + iDistortionPixelOffset);
+     FfxFloat32   fDilatedDepth = LoadDilatedDepth(iPxPos + iDistortionPixelOffset);
+ 
+-    ReconstructPrevDepth(iPxPos, 1, fDilatedDepth, fMotionVector * 0.5f, RenderSize());
++    ReconstructPrevDepth(iPxPos, 1, fDilatedDepth, fMotionVector * (1.0f - InterpolationFactor()), RenderSize());
+ }
+ 
+ #endif // FFX_FRAMEINTERPOLATION_RECONSTRUCT_PREVIOUS_DEPTH_H
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp b/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp
+index 6c1671d..68db4c8 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp
++++ b/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp
+@@ -1056,6 +1056,10 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+     contextPrivate->renderDescription.upscaleSize               = params->displaySize;
+     setupDeviceDepthToViewSpaceDepthParams(contextPrivate, renderDesc, &contextPrivate->constants);
+ 
++    // TodoVice 67 multi frame generation: frame k of N is interpolated at t = (k + 1) / (N + 1); N <= 1 is the stock midpoint
++    const uint32_t numInterpolatedFrames = (params->numInterpolatedFrames > 1) ? (params->numInterpolatedFrames < 4u ? params->numInterpolatedFrames : 4u) : 1u;
++    contextPrivate->constants.interpolationFactor = (numInterpolatedFrames > 1) ? (1.0f / float(numInterpolatedFrames + 1)) : 0.5f;
++
+     contextPrivate->contextDescription.backendInterface.fpStageConstantBufferDataFunc(
+         &contextPrivate->contextDescription.backendInterface,
+         &contextPrivate->constants,
+@@ -1145,7 +1149,24 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+     const bool bExecutePreparationPasses = (false == contextPrivate->constants.Reset);
+ 
+     // Schedule work for the interpolation command list
++    for (uint32_t interpolatedFrameIndex = 0; interpolatedFrameIndex < numInterpolatedFrames; ++interpolatedFrameIndex)
+     {
++        if (interpolatedFrameIndex > 0)
++        {
++            // TodoVice 67 MFG: next generated frame, same inputs, later time and its own output image
++            contextPrivate->constants.interpolationFactor = float(interpolatedFrameIndex + 1) / float(numInterpolatedFrames + 1);
++            contextPrivate->contextDescription.backendInterface.fpStageConstantBufferDataFunc(
++                &contextPrivate->contextDescription.backendInterface,
++                &contextPrivate->constants,
++                sizeof(contextPrivate->constants),
++                &contextPrivate->constantBuffers[FFX_FRAMEINTERPOLATION_CONSTANTBUFFER_IDENTIFIER]);
++            contextPrivate->contextDescription.backendInterface.fpRegisterResource(&contextPrivate->contextDescription.backendInterface,
++                                                                                   &params->additionalOutputs[interpolatedFrameIndex - 1],
++                                                                                   contextPrivate->effectContextId,
++                                                                                   &contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OUTPUT]);
++            contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OUTPUT] = contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OUTPUT];
++        }
++
+         FfxResourceInternal aliasableResources[] = {
+             contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RECONSTRUCTED_DEPTH_INTERPOLATED_FRAME],
+             contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_GAME_MOTION_VECTOR_FIELD_X],
+@@ -1251,7 +1272,9 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+             scheduleDispatchGameVectorFieldInpaintingPyramid();
+             scheduleDispatch(contextPrivate, &contextPrivate->pipelineDebugView, displayDispatchSizeX, displayDispatchSizeY);
+         }
++    }
+ 
++    {
+         // store current buffer
+         {
+             FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation_private.h b/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation_private.h
+index c3c0a5c..9ab16c7 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation_private.h
++++ b/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_frameinterpolation_private.h
+@@ -76,7 +76,7 @@ typedef struct FrameInterpolationConstants
+ 
+     float    minMaxLuminance[2];
+     float    fTanHalfFOV;
+-    float   _pad1;
++    float   interpolationFactor; // TodoVice 67 MFG: was _pad1, 0.5 = midpoint
+ 
+     float   jitter[2];
+     float   motionVectorScale[2];
+diff --git a/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp b/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp
+index e2f1bf0..693da7c 100644
+--- a/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp
++++ b/Kits/FidelityFX/framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp
+@@ -484,6 +484,12 @@ ffxReturnCode_t ffxProvider_Fsr3FrameGeneration::Dispatch(ffxContext* context, c
+             fiDispatchDesc.renderSize.width  = prepDesc->renderSize.width;
+             fiDispatchDesc.renderSize.height = prepDesc->renderSize.height;
+             fiDispatchDesc.output = desc->outputs[0];
++            // TodoVice 67 (Demon's Souls port's multi frame generation): outputs[k] receives generated frame k of numGeneratedFrames
++            fiDispatchDesc.numInterpolatedFrames = desc->numGeneratedFrames;
++            for (uint32_t i = 1; i < desc->numGeneratedFrames && i < 4; ++i)
++            {
++                fiDispatchDesc.additionalOutputs[i - 1] = desc->outputs[i];
++            }
+             fiDispatchDesc.opticalFlowVector = internal_context->backendInterfaceShared.fpGetResource(&internal_context->backendInterfaceShared, internal_context->sharedResources[FFX_FSR3_RESOURCE_IDENTIFIER_OPTICAL_FLOW_VECTOR]);
+             fiDispatchDesc.opticalFlowSceneChangeDetection = internal_context->backendInterfaceShared.fpGetResource(&internal_context->backendInterfaceShared, internal_context->sharedResources[FFX_FSR3_RESOURCE_IDENTIFIER_OPTICAL_FLOW_SCD_OUTPUT]);
+             fiDispatchDesc.opticalFlowBlockSize = 8;
