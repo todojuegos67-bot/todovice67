@@ -226,7 +226,8 @@ function filaHtml(f: Fila): string {
   if (f.tipo === 'grupo') {
     const ops: [string, string][] = niveles.slice().reverse().map(n => [n, ingles ? n[0].toUpperCase() + n.slice(1) : texto(n)])
     const v = nivelDeGrupo(gruposGraf.find(g => g.key === f.key)!)
-    const lista: [string, string][] = [['default', ingles ? 'Console (Xbox)' : 'Consola (Xbox)'], ...ops]
+    // En PC solo niveles de PC; la opción de consola solo se ve (bloqueada) en los perfiles Xbox.
+    const lista: [string, string][] = esPc() ? ops : [['default', ingles ? 'Console (Xbox)' : 'Consola (Xbox)'], ...ops]
     return `<label class="tv-fila"><span>${esc(trad(f.nombre))}</span><select data-grupo="${f.key}" ${esPc() ? '' : 'disabled title="Solo en el perfil PC"'}>${opcionesSelect(v, lista)}</select></label>`
   }
   const def = s.defs.get(f.key)
@@ -849,6 +850,12 @@ async function iniciar(): Promise<void> {
     await guardarAjustes(quitar).catch(() => {})
     if (s.config.launch.console !== 'series-x') { s.config.launch.console = 'series-x'; await guardarConfig().catch(() => {}) }
     try { localStorage.setItem('tv67.defectos3', '1') } catch { /* sesión */ }
+  }
+  // Perfil PC: ningún grupo puede quedar en valores de consola; los que lo estén pasan a Ultra.
+  if (esPc()) {
+    const cambios: Values = {}
+    for (const g of gruposGraf) if (nivelDeGrupo(g) === 'default') Object.assign(cambios, cambiosDeGrupo(g, 'ultra'))
+    if (Object.keys(cambios).length) await guardarAjustes(cambios).catch(() => {})
   }
   if (primeraVez) {
     const cambios: Values = {}
