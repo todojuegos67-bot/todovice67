@@ -2255,7 +2255,8 @@ fn progress() {
 fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 40;
-    let count = format!("{made} / {of}");
+    // TodoVice 67: porcentaje y contador.
+    let count = if of == 0 { format!("{made}") } else { format!("{}%  {made} / {of}", made.min(of) * 100 / of) };
     let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
     let mut panel = Panel {
         columns: COLUMNS,

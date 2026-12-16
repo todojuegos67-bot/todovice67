@@ -20,7 +20,7 @@ html, body, #app { margin: 0; height: 100%; overflow: hidden; background: #1a0f2
 #app { position: relative; z-index: 1; background: transparent; }
 html, body { background: #1a0f24; }
 .tv-viñeta { position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, rgba(20,6,32,.55), transparent 45%), linear-gradient(0deg, rgba(20,6,32,.6), transparent 35%); }
+  background: linear-gradient(0deg, rgba(20,6,32,.45), transparent 28%); }
 
 /* ---------- Barra de ventana ---------- */
 .tv-barra { position: fixed; top: 0; left: 0; right: 0; height: 38px; z-index: 5; display: flex; align-items: center; padding-left: 16px; }
@@ -130,7 +130,7 @@ html { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 
 .tv-particulas { position: absolute; z-index: 1; inset: 0; pointer-events: none; overflow: hidden; }
 .tv-particulas i { position: absolute; bottom: -10px; width: 6px; height: 6px; border-radius: 50%; mix-blend-mode: screen;
-  background: radial-gradient(circle, rgba(255,235,200,.95), rgba(255,120,190,.35) 60%, transparent 70%);
+  background: radial-gradient(circle, rgba(255,235,200,.7), rgba(255,120,190,.2) 60%, transparent 70%);
   animation: tv-flota linear infinite; opacity: 0; }
 @keyframes tv-flota { 10% { opacity: .9; } 90% { opacity: .6; } to { transform: translate(var(--dx, 40px), -105vh) scale(.6); opacity: 0; } }
 .tv-particulas i:nth-child(1) { left: 4%; animation-duration: 19s; animation-delay: -2s; --dx: 60px; }

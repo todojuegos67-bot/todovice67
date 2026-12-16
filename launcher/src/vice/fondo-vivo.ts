@@ -23,13 +23,13 @@ void main(){
   // Sol: resplandor que late y rayos de luz que giran despacio.
   vec2 sol = vec2(0.272, 0.135); vec2 d = (uv - sol) * vec2(1.78, 1.);
   float r = length(d), a = atan(d.y, d.x);
-  c += vec3(1.,.72,.48) * exp(-r*r*55.) * (0.16 + 0.07*sin(t*1.4)) * m.a;
+  c += vec3(1.,.72,.48) * exp(-r*r*140.) * (0.05 + 0.03*sin(t*1.4)) * m.a;
   float rayos = pow(abs(sin(a*9. + t*0.12)), 14.) + 0.6*pow(abs(sin(a*5. - t*0.08 + 1.)), 18.);
-  c += vec3(1.,.78,.6) * rayos * exp(-r*3.2) * 0.12 * m.a;
+  c += vec3(1.,.78,.6) * rayos * exp(-r*4.5) * 0.035 * m.a;
   // Logo: barrido de luz y pulso de neón en las letras.
   float diag = uv.x + uv.y*0.45, pos = fract(t/5.5)*0.9 + 0.02;
   c += exp(-pow((diag - pos)/0.018, 2.)) * 0.75 * m.b;
-  c += c * m.b * (0.06 + 0.05*sin(t*2.6));
+  c += c * m.b * (0.03*sin(t*2.6));
   gl_FragColor = vec4(c, 1.);
 }`
 
@@ -38,8 +38,10 @@ function cargar(src: string): Promise<HTMLImageElement> {
 }
 
 export async function fondoVivo(lienzo: HTMLCanvasElement, fondo: string, mascaras: string): Promise<boolean> {
-  const gl = lienzo.getContext('webgl', { antialias: false, premultipliedAlpha: false, powerPreference: 'high-performance' })
+  const gl = (lienzo.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' })
+    ?? lienzo.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' })) as WebGLRenderingContext | null
   if (!gl) return false
+  const gl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext
   const [img, msk] = await Promise.all([cargar(fondo), cargar(mascaras)])
   const sh = (tipo: number, src: string) => { const s = gl.createShader(tipo)!; gl.shaderSource(s, src); gl.compileShader(s); return s }
   const prog = gl.createProgram()!
@@ -52,14 +54,17 @@ export async function fondoVivo(lienzo: HTMLCanvasElement, fondo: string, mascar
   const tex = (unidad: number, im: HTMLImageElement, nombre: string) => {
     gl.activeTexture(gl.TEXTURE0 + unidad); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    // Mipmaps (WebGL2): la imagen 4K se reduce a la ventana sin dientes ni brillo raro, nítida.
+    const mips = gl2 && nombre === 'img'
+    if (mips) gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.uniform1i(gl.getUniformLocation(prog, nombre), unidad)
   }
   tex(0, img, 'img'); tex(1, msk, 'msk')
   const uT = gl.getUniformLocation(prog, 't'), uE = gl.getUniformLocation(prog, 'esc'), uD = gl.getUniformLocation(prog, 'des')
   const ajustar = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = window.devicePixelRatio || 1
     const w = Math.round(lienzo.clientWidth * dpr), h = Math.round(lienzo.clientHeight * dpr)
     if (lienzo.width !== w || lienzo.height !== h) { lienzo.width = w; lienzo.height = h }
     gl.viewport(0, 0, w, h)
