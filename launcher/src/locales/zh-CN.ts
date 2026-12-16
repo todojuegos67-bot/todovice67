@@ -590,6 +590,7 @@ export default {
   "Drive-By Aim": "驾车瞄准",
   "Performance overlay size": "性能监控面板大小",
   "Perf Alerts": "性能提醒",
+  "Target FPS": "目标帧率",
   "Always": "始终显示",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "“自动”仅在显存、系统内存或着色器编译导致帧率下降时提醒你，按 F11 可隐藏提醒。“始终显示”会在屏幕顶部显示限制帧率的因素。“关闭”则不显示提醒。",
   "PlayStation input": "PlayStation 输入",

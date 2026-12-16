@@ -9480,7 +9480,9 @@ impl Host {
         let _ = unsafe { self.queues[queue].Signal(&clock.fences[queue], state.sent[queue]) };
         if state.idle[queue].take().is_some() {
             if let Some((since, worked_then)) = state.none.take() {
-                CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+                let idle_us = since.elapsed().as_micros() as u64;
+                CARD_CLOCK_US[0].fetch_add(idle_us, Ordering::Relaxed);
+                crate::fpsobj::card_idle(idle_us);
                 CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
             }
             clock_both(&mut state);
@@ -15863,6 +15865,7 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            crate::fpsobj::frame(dt_us);
             if thresh > 0 && u64::from(dt_us) >= thresh && !crate::pipeline::startup_active() {
                 // Samples overlap across workers and nested waits. They
                 // cannot be summed or subtracted from wall-clock time.

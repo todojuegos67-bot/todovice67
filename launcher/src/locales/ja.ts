@@ -523,6 +523,7 @@ export default {
   "Drive-By Aim": "車上エイム",
   "Performance overlay size": "パフォーマンスオーバーレイのサイズ",
   "Perf Alerts": "パフォーマンス警告",
+  "Target FPS": "目標FPS",
   "Always": "常時表示",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "「自動」では、VRAM、メインメモリ、シェーダーのコンパイルが原因で FPS が低下したときだけ警告します。F11 で警告を非表示にできます。「常時表示」では FPS を制限している要因を画面上部に表示します。「オフ」では警告を表示しません。",
   "PlayStation input": "PlayStation の入力",

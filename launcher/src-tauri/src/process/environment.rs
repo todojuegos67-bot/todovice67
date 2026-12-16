@@ -446,6 +446,11 @@ pub(super) fn build(
     if launch.fps_limit == 1 || (launch.fps_limit == 0 && fg_amd) {
         child.env("LARP_TV_ANTILAG", "1");
     }
+    // TodoVice 67: "FPS objetivo" (settings.ini `fps_objetivo`, también en vivo desde F1): el núcleo
+    // baja ajustes caros paso a paso solo si la gráfica limita. Apagado por defecto.
+    if let Some(fps) = saved_settings.get("fps_objetivo").filter(|v| matches!(v.as_str(), "40" | "50" | "60")) {
+        child.env("LARP_TV_FPS_OBJETIVO", fps);
+    }
     if launch.hide_pipeline_banner {
         child.env("LARP_HIDE_PIPELINE_BANNER", "1");
     }

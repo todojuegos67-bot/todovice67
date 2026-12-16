@@ -600,6 +600,7 @@ export default {
   "Drive-By Aim": "駕車瞄準",
   "Performance overlay size": "效能覆蓋層大小",
   "Perf Alerts": "效能警示",
+  "Target FPS": "目標幀率",
   "Always": "一律顯示",
   "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.": "「自動」只會在顯示記憶體、系統記憶體或著色器編譯導致影格率下降時發出警示，按 F11 可隱藏警示。「一律顯示」會在畫面頂端顯示限制影格率的因素。「關閉」則不顯示警示。",
   "PlayStation input": "PlayStation 輸入",
