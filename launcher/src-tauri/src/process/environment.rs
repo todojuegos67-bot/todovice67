@@ -269,12 +269,22 @@ pub(super) fn build(
     // The offline host skips presentation plugins and the title's mod loader.
     let dlss_dir = resolve_runtime_dir(root, &paths.game_dir, "dlss", "nvngx_dlss.dll")
         .unwrap_or_else(|| root.join("dlss"));
+    // TodoVice 67: fsr4\ holds our own FSR 4 build (AMD's INT8 model, any GPU);
+    // without it, the official AMD runtime in fsr\.
     let fsr_dir = resolve_runtime_dir(
         root,
         &paths.game_dir,
-        "fsr",
+        "fsr4",
         "amd_fidelityfx_loader_dx12.dll",
     )
+    .or_else(|| {
+        resolve_runtime_dir(
+            root,
+            &paths.game_dir,
+            "fsr",
+            "amd_fidelityfx_loader_dx12.dll",
+        )
+    })
     .unwrap_or_else(|| root.join("fsr"));
     let xess_dir = resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess.dll")
         .or_else(|| resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess_fg.dll"))
