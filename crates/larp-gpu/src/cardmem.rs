@@ -107,6 +107,18 @@ pub fn ask(budget: Option<u64>) {
     }
 }
 
+/// TodoVice 67: el presupuesto de Windows cuenta toda la tarjeta, pero el
+/// navegador, Discord o la grabación de NVIDIA también la usan; con el juego a
+/// ~14 GB de 16 la imagen se rompía (16/12). Tope: 82 % del presupuesto del
+/// sistema (≈12,5 GB en 16 GB, ≈6,5 GB en 8 GB). `LARP_TV_VRAM_TOPE=0` lo quita.
+fn tv_cap(system: u64) -> u64 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LARP_TV_VRAM_TOPE").map_or(true, |v| v != "0")) {
+        return system;
+    }
+    system / 100 * 82
+}
+
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
@@ -211,7 +223,7 @@ fn pressure_figures(card: Option<Figures>) -> Option<Figures> {
 pub(crate) fn fresh_figures() -> Option<Figures> {
     let asked = ASKED.load(Relaxed);
     crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
+        budget: if asked == 0 { tv_cap(system) } else { tv_cap(system).min(asked) },
         system,
         used,
     })
