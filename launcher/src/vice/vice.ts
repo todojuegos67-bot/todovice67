@@ -4,6 +4,7 @@
 import './vice.css'
 import fondo from './fondo.webp'
 import mascaras from './mascaras.png'
+import mascaras2 from './mascaras2.png'
 import { fondoVivo, relojDeArena } from './fondo-vivo'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
@@ -832,7 +833,7 @@ async function iniciar(): Promise<void> {
   capa.className = 'tv-fondo'
   capa.innerHTML = `<canvas id="tv-lienzo"></canvas><div class="tv-particulas">${'<i></i>'.repeat(18)}</div><div class="tv-viñeta"></div>`
   document.body.prepend(capa)
-  void fondoVivo(capa.querySelector('canvas')!, fondo, mascaras).then(ok => {
+  void fondoVivo(capa.querySelector('canvas')!, fondo, mascaras, mascaras2).then(ok => {
     if (!ok) capa.insertAdjacentHTML('afterbegin', `<img src="${fondo}" alt="">`)
   })
   if (!modoF1) void getCurrentWindow().setFullscreen(true).catch(() => { pantallaCompleta = false })
