@@ -14,7 +14,7 @@
 //! RegisterUiResourceDX12`, internal double buffering). `H + layer = F` on
 //! the real frames. `LARP_TV_FSR_HUDLAYER=0`: the HUD-less colour only.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::RECT;
@@ -24,6 +24,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 const SOURCE: &str = r#"
 Texture2D<float4> shown : register(t0);
 Texture2D<float4> hudless : register(t1);
+RWByteAddressBuffer stats : register(u0);
 cbuffer Params : register(b0) {
     float threshold;
     int radius;
@@ -46,6 +47,17 @@ float4 layer(float4 at : SV_Position) : SV_Target {
         }
     }
     float3 f = shown.Load(int3(p, 0)).rgb;
+    // TV_HUD: one pixel in 256 counted (all, in the layer, colour
+    // difference to the HUD-less copy outside it, 1/16 of a step of 8 bits).
+    if ((p.x & 15) == 8 && (p.y & 15) == 8) {
+        stats.InterlockedAdd(0, 1);
+        if (hud) {
+            stats.InterlockedAdd(4, 1);
+        } else {
+            float3 c = abs(f - hudless.Load(int3(p, 0)).rgb);
+            stats.InterlockedAdd(8, uint(max(c.r, max(c.g, c.b)) * 255.0 * 16.0 + 0.5));
+        }
+    }
     return hud ? float4(f, 1.0) : float4(0.0, 0.0, 0.0, 0.0);
 }
 "#;
@@ -61,6 +73,15 @@ struct Pass {
     next: AtomicU32,
     root: ID3D12RootSignature,
     made: Mutex<Vec<(i32, Option<ID3D12PipelineState>)>>,
+    /// TV_HUD: the shader's counters (UAV), their read-back copy (mapped)
+    /// and zeros to clear them with.
+    stats: ID3D12Resource,
+    back: ID3D12Resource,
+    back_at: usize,
+    zeros: ID3D12Resource,
+    /// A copy of the counters asked for the next draw / one made.
+    want_copy: AtomicBool,
+    copied: AtomicBool,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -95,6 +116,9 @@ fn pass(device: &ID3D12Device) -> Option<&'static Pass> {
         }
     })
     .as_ref()
+    .inspect(|p| {
+        let _ = PASS_READY.set(Some(*p));
+    })
 }
 
 impl Pass {
@@ -122,6 +146,13 @@ impl Pass {
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
+            D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 0, RegisterSpace: 0 },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            },
         ];
         let desc = D3D12_ROOT_SIGNATURE_DESC {
             NumParameters: params.len() as u32,
@@ -144,7 +175,46 @@ impl Pass {
                 Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                 NodeMask: 0,
             })?;
+            let buffer = |kind: D3D12_HEAP_TYPE, flags: D3D12_RESOURCE_FLAGS, state: D3D12_RESOURCE_STATES| {
+                let heap = D3D12_HEAP_PROPERTIES { Type: kind, ..Default::default() };
+                let desc = D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                    Width: STATS_BYTES,
+                    Height: 1,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                    Flags: flags,
+                    ..Default::default()
+                };
+                let mut made: Option<ID3D12Resource> = None;
+                device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made)?;
+                made.ok_or_else(windows::core::Error::empty)
+            };
+            let stats = buffer(
+                D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            )?;
+            let back = buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST)?;
+            let zeros = buffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ)?;
+            let mut at = std::ptr::null_mut();
+            zeros.Map(0, None, Some(&mut at))?;
+            std::ptr::write_bytes(at.cast::<u8>(), 0, STATS_BYTES as usize);
+            zeros.Unmap(0, None);
+            let mut back_at = std::ptr::null_mut();
+            // A read-back buffer may stay mapped.
+            back.Map(0, None, Some(&mut back_at))?;
+            std::ptr::write_bytes(back_at.cast::<u8>(), 0, STATS_BYTES as usize);
+            // The counters start at zero (a committed resource is made zeroed).
             Ok(Pass {
+                stats,
+                back,
+                back_at: back_at as usize,
+                zeros,
+                want_copy: AtomicBool::new(false),
+                copied: AtomicBool::new(false),
                 cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
                 gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
                 step: device.GetDescriptorHandleIncrementSize(kind),
@@ -260,7 +330,108 @@ pub(crate) fn record(
         }]);
         list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
+        list.SetGraphicsRootUnorderedAccessView(2, pass.stats.GetGPUVirtualAddress());
         list.DrawInstanced(3, 1, 0, 0);
+        if pass.want_copy.swap(false, Ordering::Relaxed) {
+            // TV_HUD: the counters to the read-back buffer (read at the next
+            // report, 10 s later) and cleared.
+            let barrier = |from, to| D3D12_RESOURCE_BARRIER {
+                Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                    Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                        pResource: std::mem::transmute_copy(&pass.stats),
+                        Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        StateBefore: from,
+                        StateAfter: to,
+                    }),
+                },
+            };
+            list.ResourceBarrier(&[barrier(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+            list.CopyBufferRegion(&pass.back, 0, &pass.stats, 0, STATS_BYTES);
+            list.ResourceBarrier(&[barrier(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.CopyBufferRegion(&pass.stats, 0, &pass.zeros, 0, STATS_BYTES);
+            list.ResourceBarrier(&[barrier(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
+            pass.copied.store(true, Ordering::Relaxed);
+        }
     }
     true
 }
+
+/// TV_HUD: the shader's counters' size (all, in the layer, colour sum, spare).
+const STATS_BYTES: u64 = 16;
+
+/// TV_HUD: what became of the frames given to AMD's swap chain with the
+/// layer wanted.
+pub(crate) enum Frame {
+    /// Layer drawn and registered; the back buffer HUD-less.
+    Layer,
+    /// No HUD-less copy this frame: presented as it is, nothing generated.
+    NoHudless,
+    /// A copy but no layer (pass, convert or registration failed): presented
+    /// as it is, nothing generated.
+    NoLayer,
+}
+
+static LAYER_FRAMES: AtomicU64 = AtomicU64::new(0);
+static NO_HUDLESS_FRAMES: AtomicU64 = AtomicU64::new(0);
+static NO_LAYER_FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// Counts `frame`, and every 10 s says `TV_HUD:` (release log).
+pub(crate) fn note(frame: Frame) {
+    match frame {
+        Frame::Layer => &LAYER_FRAMES,
+        Frame::NoHudless => &NO_HUDLESS_FRAMES,
+        Frame::NoLayer => &NO_LAYER_FRAMES,
+    }
+    .fetch_add(1, Ordering::Relaxed);
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let now = std::time::Instant::now();
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        match *last {
+            None => {
+                *last = Some(now);
+                if let Some(pass) = PASS_READY.get().copied().flatten() {
+                    pass.want_copy.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+            Some(t) if now.duration_since(t).as_secs() < 10 => return,
+            _ => *last = Some(now),
+        }
+    }
+    let with = LAYER_FRAMES.swap(0, Ordering::Relaxed);
+    let no_copy = NO_HUDLESS_FRAMES.swap(0, Ordering::Relaxed);
+    let no_layer = NO_LAYER_FRAMES.swap(0, Ordering::Relaxed);
+    // The counters copied at the last report's next draw: the 10 s before.
+    let mut coverage = String::from("sin datos");
+    if let Some(pass) = PASS_READY.get().copied().flatten() {
+        if pass.copied.swap(false, Ordering::Relaxed) {
+            let mut v = [0u32; 4];
+            // SAFETY: the mapped read-back buffer, STATS_BYTES long; the copy
+            // ran at least a frame (in practice 10 s) ago.
+            unsafe { std::ptr::copy_nonoverlapping(pass.back_at as *const u32, v.as_mut_ptr(), 4) };
+            let (all, hud, diff) = (v[0], v[1], v[2]);
+            let outside = all.saturating_sub(hud);
+            coverage = if all == 0 {
+                "0 muestras".to_owned()
+            } else {
+                format!(
+                    "capa {:.1}% de pixeles | dif_color_fuera {:.2}/255 ({all} muestras)",
+                    100.0 * f64::from(hud) / f64::from(all),
+                    if outside == 0 { 0.0 } else { f64::from(diff) / 16.0 / f64::from(outside) },
+                )
+            };
+        }
+        pass.want_copy.store(true, Ordering::Relaxed);
+    }
+    tracing::info!(
+        "TV_HUD: 10 s | con_capa={with} sin_copia_sin_HUD={no_copy} sin_capa={no_layer} gen_saltada={} | {coverage} \
+         (capa ~100%: no coincide el color, tapa todo; ~0%: capa vacia)",
+        no_copy + no_layer
+    );
+}
+
+/// The pass, once made (for the report).
+static PASS_READY: OnceLock<Option<&'static Pass>> = OnceLock::new();

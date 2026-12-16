@@ -618,6 +618,9 @@ static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
+/// TodoVice 67: frames AMD's swap chain was given no generation for, its
+/// HUD layer wanted and not had (`crate::hudlayer`).
+static NO_HUD_LAYER: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
@@ -2095,7 +2098,16 @@ pub(crate) fn present(
     let mut fitted: Option<Arc<HudlessCopy>> = None;
     // TodoVice 67: on AMD's swap chain the HUD goes as a layer of its own
     // (`crate::hudlayer`): drawn here, registered before the Present.
-    let ui = if amd && crate::hudlayer::wanted() && composite.is_some() { hud_layer_target(&mut *p, size, format) } else { None };
+    let layer_wanted = amd && crate::hudlayer::wanted();
+    if layer_wanted && composite.is_none() {
+        // TodoVice 67: no HUD-less copy this frame (the composite was not
+        // caught): its picture has the HUD in it and AMD's swap chain would
+        // move it with the scene (doubled letters). Presented as it is,
+        // nothing generated to it; the next frame starts anew.
+        crate::hudlayer::note(crate::hudlayer::Frame::NoHudless);
+        return aside(p, &NO_HUD_LAYER);
+    }
+    let ui = if layer_wanted { hud_layer_target(&mut *p, size, format) } else { None };
     let mut layered = false;
     let ran = p.run(host, |list| {
         fitted = composite.as_ref().and_then(|c| fit_hudless(host, list, c, size, format));
@@ -2298,6 +2310,22 @@ pub(crate) fn present(
         }
         if !registered {
             crate::fsrfg::register_ui(None);
+        }
+        if layer_wanted {
+            if registered {
+                crate::hudlayer::note(crate::hudlayer::Frame::Layer);
+            } else {
+                // TodoVice 67: no layer (pass, conversion or registration
+                // failed): never a generation with the HUD in the picture;
+                // this one shown as it is and the next starts anew.
+                crate::hudlayer::note(crate::hudlayer::Frame::NoLayer);
+                NO_HUD_LAYER.fetch_add(1, Relaxed);
+                if let Some(feature) = feature.as_ref() {
+                    feature.context.pause_swap_chain();
+                }
+                p.anew = true;
+                p.earlier = None;
+            }
         }
         crate::fsrfg::amd_floor();
         crate::fsrfg::sample_shown(&p.swap_chain);
