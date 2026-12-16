@@ -707,7 +707,7 @@ fn menu_input(
     mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
     let holding = larp_gpu::pipeline::holding_input();
     larp_gpu::framewarp::set_menu_locked(taken || holding);
-    if taken {
+    if taken || crate::settings::f1_abierto() {
         (PadState::default(), Vec::new())
     } else {
         if !holding {

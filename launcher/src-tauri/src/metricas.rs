@@ -227,6 +227,9 @@ fn subir_metricas(app: &tauri::AppHandle) {
 }
 
 fn mostrar_menu(app: &tauri::AppHandle, visible: bool) {
+    // El núcleo deja de pasar el mando al juego mientras existe esta marca.
+    let marca = std::env::temp_dir().join("TodoVice67-F1.open");
+    if visible { let _ = std::fs::write(&marca, b"1"); } else { let _ = std::fs::remove_file(&marca); }
     use tauri::Manager;
     let antes = MENU_VISIBLE.swap(visible, std::sync::atomic::Ordering::Relaxed);
     if visible && !antes {
@@ -291,6 +294,8 @@ pub fn menu_f1(app: tauri::AppHandle, visible: bool) {
 #[tauri::command]
 pub fn metricas_juego(app: tauri::AppHandle, activo: bool) {
     JUEGO.store(activo, std::sync::atomic::Ordering::Relaxed);
+    // Al empezar o acabar una partida no puede quedar puesta la marca de F1 (el mando no llegaría al juego).
+    if !MENU_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) { let _ = std::fs::remove_file(std::env::temp_dir().join("TodoVice67-F1.open")); }
     if !activo && VISIBLE.load(std::sync::atomic::Ordering::Relaxed) {
         mostrar(&app, false);
     }

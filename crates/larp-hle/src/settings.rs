@@ -638,6 +638,24 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
     watch_file();
 }
 
+/// TodoVice 67: el menú F1 del lanzador está abierto (lo marca con un archivo en la carpeta
+/// temporal): el mando deja de llegar al juego mientras tanto.
+static F1_ABIERTO: AtomicBool = AtomicBool::new(false);
+
+pub fn f1_abierto() -> bool {
+    static VIGILA: std::sync::Once = std::sync::Once::new();
+    VIGILA.call_once(|| {
+        let _ = std::thread::Builder::new().name("todovice-f1".into()).spawn(|| {
+            let marca = std::env::temp_dir().join("TodoVice67-F1.open");
+            loop {
+                F1_ABIERTO.store(marca.exists(), Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+    });
+    F1_ABIERTO.load(Ordering::Relaxed)
+}
+
 /// TodoVice 67: vigila settings.ini; lo que cambie el menú F1 del lanzador se aplica en la partida al momento.
 fn watch_file() {
     static STARTED: AtomicBool = AtomicBool::new(false);
