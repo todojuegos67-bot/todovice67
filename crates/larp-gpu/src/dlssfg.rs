@@ -912,11 +912,41 @@ struct Hudless {
     format: DXGI_FORMAT,
     /// 2 late composite, 1 plain.
     rank: u32,
+    /// TV: where it was taken (`POINT_*`): the present takes the highest that fits.
+    point: usize,
+}
+
+/// TV: copy points, counted per present in `TV_HUD` (0: none reached the present).
+const POINT_COMPOSITE: usize = 1;
+const POINT_DITHER: usize = 2;
+const POINT_SCALEFORM: usize = 3;
+static HUD_POINTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// TV: presents so far (+1 per `take_hudless`): one Scaleform copy per present.
+static HUD_EPOCH: AtomicU64 = AtomicU64::new(1);
+/// TV: the target `PS_CopyDithering` drew into last, until the next other draw into it.
+static HUD_DITHER: AtomicUsize = AtomicUsize::new(0);
+
+/// TV: `scaleform=.. copydithering=.. composite=.. ninguna=..` of the presents since the last call.
+pub(crate) fn hud_points_text() -> String {
+    let v: Vec<u64> = HUD_POINTS.iter().map(|c| c.swap(0, Relaxed)).collect();
+    format!("copia: scaleform={} copydithering={} composite={} ninguna={}", v[3], v[2], v[1], v[0])
+}
+
+/// TV: the typed format a copy of a `from` texture is made in, so that it
+/// matches the presented one (`host::swap_format`: typeless and sRGB 8-bit
+/// targets are presented as 28/87; a copy keeps the bits within its group).
+fn typed_like_presented(from: DXGI_FORMAT) -> DXGI_FORMAT {
+    match from.0 {
+        27 | 29 => DXGI_FORMAT(28),
+        90 | 91 => DXGI_FORMAT(87),
+        23 => DXGI_FORMAT(24),
+        _ => from,
+    }
 }
 
 /// Copies in flight at most: written by one frame's list, read by its
 /// present's list, held by the lists until they have run.
-const HUDLESS_SLOTS: usize = 10;
+const HUDLESS_SLOTS: usize = 14;
 static HUDLESS_COPIES: Mutex<Vec<Arc<HudlessCopy>>> = Mutex::new(Vec::new());
 /// Copies by the host list they were recorded on ([`HostList::id`]) until
 /// its submission; a few at most (a recording never submitted is dropped
@@ -924,7 +954,7 @@ static HUDLESS_COPIES: Mutex<Vec<Arc<HudlessCopy>>> = Mutex::new(Vec::new());
 static HUDLESS_PENDING: Mutex<Vec<(u64, Hudless)>> = Mutex::new(Vec::new());
 static HUDLESS_PENDING_ANY: AtomicBool = AtomicBool::new(false);
 /// The last copy submitted, until the next present takes it.
-static HUDLESS_SUBMITTED: Mutex<Option<Hudless>> = Mutex::new(None);
+static HUDLESS_SUBMITTED: Mutex<Vec<Hudless>> = Mutex::new(Vec::new());
 /// The best composite seen (2 late, 1 plain): a plain one is not copied
 /// once a late one has been.
 static HUDLESS_BEST: AtomicU32 = AtomicU32::new(0);
@@ -980,17 +1010,23 @@ pub(crate) fn composite_drawn(list: &HostList, target: This, rank: u8) {
     // TV: the next draw into this target that is not the composite is the
     // first of the interface: the copy is taken again right before it.
     HUD_ARMED.store(target as usize, Relaxed);
+    let rank = u32::from(rank);
     if hudless_at().is_some() {
+        // TV: the fallback when no Scaleform draw comes before the present
+        // (frame generation never off for want of a copy).
+        if rank == 2 && HUDLESS_LATE_UNFIT.load(Relaxed) {
+            return;
+        }
+        copy_target(list, target, rank, POINT_COMPOSITE, if rank == 2 { "after PS_LateComposite" } else { "after PS_Composite" });
         return;
     }
-    let rank = u32::from(rank);
     if rank == 2 && HUDLESS_LATE_UNFIT.load(Relaxed) {
         return;
     }
     if rank < HUDLESS_BEST.fetch_max(rank, Relaxed) {
         return;
     }
-    copy_target(list, target, rank, if rank == 2 { "after PS_LateComposite" } else { "after PS_Composite" });
+    copy_target(list, target, rank, POINT_COMPOSITE, if rank == 2 { "after PS_LateComposite" } else { "after PS_Composite" });
 }
 
 /// TV: the composite's target, until the first other draw into it.
@@ -1103,8 +1139,10 @@ pub(crate) fn before_draw(list: &HostList, target: This, id: u32, rank: u8) {
     }
     hud_list(target, id, rank);
     if let Some(at) = hudless_at() {
-        let frame = crate::frame::current() + 1;
-        if HUD_AT_FRAME.load(Relaxed) == frame || id == 0 {
+        // Once per present (the title's frame counter runs ahead of the
+        // recording of the frame's last lists, so it is not used here).
+        let epoch = HUD_EPOCH.load(Relaxed);
+        if HUD_AT_FRAME.load(Relaxed) == epoch || id == 0 {
             return;
         }
         let name = crate::tv_parpadeo::name(id);
@@ -1114,14 +1152,26 @@ pub(crate) fn before_draw(list: &HostList, target: This, id: u32, rank: u8) {
         } else {
             n.contains(at)
         };
+        if n.contains("copydithering") {
+            HUD_DITHER.store(target as usize, Relaxed);
+            return;
+        }
+        let dither = HUD_DITHER.load(Relaxed);
         if !es {
+            // The first other draw over the dithered picture: copied before
+            // it (the fallback after PS_CopyDithering).
+            if dither != 0 && dither == target as usize && HUD_DITHER.compare_exchange(dither, 0, Relaxed, Relaxed).is_ok() {
+                copy_target(list, target, 3, POINT_DITHER, &format!("after PS_CopyDithering (before {name})"));
+            }
             return;
         }
-        if HUD_AT_FRAME.swap(frame, Relaxed) == frame {
+        if HUD_AT_FRAME.swap(epoch, Relaxed) == epoch {
             return;
         }
-        HUDLESS_BEST.store(3, Relaxed);
-        copy_target(list, target, 3, &format!("before {name} (LARP_HUDLESS_AT)"));
+        if dither == target as usize {
+            HUD_DITHER.store(0, Relaxed);
+        }
+        copy_target(list, target, 3, POINT_SCALEFORM, &format!("before {name} (LARP_HUDLESS_AT)"));
         return;
     }
     if rank != 0 {
@@ -1136,13 +1186,13 @@ pub(crate) fn before_draw(list: &HostList, target: This, id: u32, rank: u8) {
     }
     HUDLESS_BEST.store(3, Relaxed);
     let name = crate::tv_parpadeo::name(id);
-    copy_target(list, target, 3, &format!("before {name} (first draw over the composite)"));
+    copy_target(list, target, 3, POINT_SCALEFORM, &format!("before {name} (first draw over the composite)"));
 }
 
 /// `target`'s first subresource copied on `list` as the picture before the
 /// HUD (`rank`: 3 before the interface, 2 late composite, 1 plain), told
 /// once with `at`.
-fn copy_target(list: &HostList, target: This, rank: u32, at: &str) {
+fn copy_target(list: &HostList, target: This, rank: u32, point: usize, at: &str) {
     let Some(source) = crate::resource::host_copy(target) else { return };
     let (desc, _) = describe(&source.texture);
     if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 {
@@ -1155,6 +1205,9 @@ fn copy_target(list: &HostList, target: This, rank: u32, at: &str) {
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Layout: Default::default(),
         Flags: D3D12_RESOURCE_FLAG_NONE,
+        // TV: typeless/sRGB 8-bit targets copied into the presented typed
+        // format (same bits; CopyTextureRegion allows it within the group).
+        Format: typed_like_presented(desc.Format),
         ..desc
     };
     let Some(copy) = hudless_copy(&made_for) else { return };
@@ -1209,7 +1262,7 @@ fn copy_target(list: &HostList, target: This, rank: u32, at: &str) {
     let size = [desc.Width as u32, desc.Height];
     HUDLESS_COPIED.fetch_add(1, Relaxed);
     static SAID: AtomicU32 = AtomicU32::new(0);
-    if SAID.fetch_max(rank, Relaxed) < rank {
+    if SAID.fetch_or(1 << point, Relaxed) & (1 << point) == 0 {
         tracing::info!(
             size = format_args!("{}x{}", size[0], size[1]),
             format = desc.Format.0,
@@ -1219,11 +1272,11 @@ fn copy_target(list: &HostList, target: This, rank: u32, at: &str) {
     }
     let key = list.id();
     let mut pending = held(&HUDLESS_PENDING);
-    pending.retain(|(k, _)| *k != key);
-    if pending.len() >= 8 {
+    pending.retain(|(k, h)| !(*k == key && h.point == point));
+    if pending.len() >= 12 {
         pending.remove(0);
     }
-    pending.push((key, Hudless { copy, size, format: desc.Format, rank }));
+    pending.push((key, Hudless { copy, size, format: made_for.Format, rank, point }));
     HUDLESS_PENDING_ANY.store(true, Relaxed);
 }
 
@@ -1235,10 +1288,13 @@ pub(crate) fn hudless_submitting(lists: &[This]) {
     }
     let ids: Vec<u64> = lists.iter().flat_map(|&l| crate::list::host_list_ids(l)).collect();
     let mut pending = held(&HUDLESS_PENDING);
+    let mut submitted = held(&HUDLESS_SUBMITTED);
     for id in ids {
-        if let Some(i) = pending.iter().position(|(k, _)| *k == id) {
+        while let Some(i) = pending.iter().position(|(k, _)| *k == id) {
             let (_, copy) = pending.remove(i);
-            *held(&HUDLESS_SUBMITTED) = Some(copy);
+            // One per point: a later one of the same point is the newer picture.
+            submitted.retain(|h| h.point != copy.point);
+            submitted.push(copy);
         }
     }
     HUDLESS_PENDING_ANY.store(!pending.is_empty(), Relaxed);
@@ -1250,12 +1306,21 @@ fn take_hudless(size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<HudlessCopy>>
     HUD_PRESENT_SIZE.store((u64::from(size[0]) << 32) | u64::from(size[1]), Relaxed);
     // A frame's composite target is not carried into the next.
     HUD_ARMED.store(0, Relaxed);
-    let copy = held(&HUDLESS_SUBMITTED).take()?;
-    if copy.size == size && (copy.format == format || hudless_convertible(copy.format, format)) {
+    HUD_DITHER.store(0, Relaxed);
+    HUD_EPOCH.fetch_add(1, Relaxed);
+    let mut copies = std::mem::take(&mut *held(&HUDLESS_SUBMITTED));
+    // The highest point that fits: Scaleform, else after PS_CopyDithering, else the composite.
+    copies.sort_by_key(|h| std::cmp::Reverse(h.point));
+    let fits = |h: &Hudless| h.size == size && (h.format == format || hudless_convertible(h.format, format));
+    if let Some(i) = copies.iter().position(fits) {
+        let copy = copies.swap_remove(i);
+        HUD_POINTS[copy.point].fetch_add(1, Relaxed);
         // Another format: converted to the presented one on our list
         // ([`fit_hudless`]) before it is given.
         return Some(copy.copy);
     }
+    HUD_POINTS[0].fetch_add(1, Relaxed);
+    let copy = copies.into_iter().next()?;
     if copy.rank == 2 && !HUDLESS_LATE_UNFIT.swap(true, Relaxed) {
         HUDLESS_BEST.store(1, Relaxed);
         tracing::info!("frame generation: the late composite does not fit the presented picture; the plain one is tried");
