@@ -181,8 +181,9 @@ export async function fondoVivo(lienzo: HTMLCanvasElement, fondo: string, mascar
   tex(0, img, 'img'); tex(1, msk, 'msk'); tex(2, msk2, 'msk2')
   const uT = gl.getUniformLocation(prog, 't'), uE = gl.getUniformLocation(prog, 'esc'), uD = gl.getUniformLocation(prog, 'des')
   const ajustar = () => {
-    const dpr = window.devicePixelRatio || 1
-    const w = Math.round(lienzo.clientWidth * dpr), h = Math.round(lienzo.clientHeight * dpr)
+    // Fondo a 0,6 de la ventana (lo escala el navegador): el lanzador no pelea con el juego por la gráfica.
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * 0.6
+    const w = Math.max(1, Math.round(lienzo.clientWidth * dpr)), h = Math.max(1, Math.round(lienzo.clientHeight * dpr))
     if (lienzo.width !== w || lienzo.height !== h) { lienzo.width = w; lienzo.height = h }
     gl.viewport(0, 0, w, h)
     // "cover" anclado al 30 % / 40 %: la imagen llena la ventana sin deformarse y no se mueve.
@@ -191,8 +192,14 @@ export async function fondoVivo(lienzo: HTMLCanvasElement, fondo: string, mascar
     gl.uniform2f(uE, ex, ey); gl.uniform2f(uD, (1 - ex) * 0.3, (1 - ey) * 0.4)
   }
   const t0 = performance.now()
+  // 30 fotogramas por segundo como mucho, y nada mientras la ventana está oculta o el juego en marcha.
+  let ultimo = 0
   const fotograma = (ahora: number) => {
-    if (!document.hidden) { ajustar(); gl.uniform1f(uT, (ahora - t0) / 1000); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) }
+    const jugando = document.body.classList.contains('tv-jugando')
+    if (!document.hidden && !jugando && ahora - ultimo >= 33) {
+      ultimo = ahora
+      ajustar(); gl.uniform1f(uT, (ahora - t0) / 1000); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
     requestAnimationFrame(fotograma)
   }
   requestAnimationFrame(fotograma)
