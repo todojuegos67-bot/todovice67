@@ -763,9 +763,23 @@ function conectarFilas(): void {
     r.onchange = () => { etiqueta(); void guardarAjustes({ [r.dataset.ajusteRango!]: ops[Number(r.value)] }).catch(e => aviso(String(e), true)) }
   }
   for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-ajuste]')) {
-    sel.onchange = () => void guardarAjustes({ [sel.dataset.ajuste!]: sel.value })
-      .then(() => { const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual() })
-      .catch(e => aviso(String(e), true))
+    sel.onchange = () => {
+      const k = sel.dataset.ajuste!
+      const cambios: Values = { [k]: sel.value }
+      // Frame gen de AMD: Reflex no la sincroniza bien → Reflex apagado y Antilag Ultra encendido, solos.
+      const gen = k === 'frame_generator' ? sel.value : valor('frame_generator')
+      const fg = k === 'frame_generation' ? sel.value : valor('frame_generation')
+      const amd = gen === 'fsr' && fg !== 'off'
+      if (amd) cambios.reflex = 'off'
+      if (amd && s.config.launch.fpsLimit === 0) { s.config.launch.fpsLimit = 1; void guardarConfig() }
+      void guardarAjustes(cambios)
+        .then(() => {
+          if (amd) aviso('Frame gen de AMD: Reflex apagado y Antilag Ultra encendido.')
+          const p = $<HTMLSelectElement>('tv-preset'); if (p) p.value = presetActual()
+          if (amd) pintar()
+        })
+        .catch(e => aviso(String(e), true))
+    }
   }
   for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-lanz]')) {
     sel.onchange = () => {
