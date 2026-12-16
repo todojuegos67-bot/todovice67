@@ -369,6 +369,19 @@ fn load() -> Result<String, String> {
         .filter(|p| !p.trim().is_empty())
         .ok_or("LARP_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
     let path = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
+    // Our own FSR 4 build (TODOVICE-FSR4.txt) uses AMD's open loader, which
+    // finds the effect libraries by name: load them first from this folder.
+    let dir = folder.trim_end_matches(['\\', '/']);
+    if std::path::Path::new(&format!(r"{dir}\TODOVICE-FSR4.txt")).exists() {
+        for name in ["amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll"] {
+            let w = wide(&format!(r"{dir}\{name}"));
+            // SAFETY: a terminated path; the module stays loaded for the process.
+            let m = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+            if m.is_null() {
+                tracing::warn!("FSR 4: could not load {dir}\\{name}");
+            }
+        }
+    }
     let w = wide(&path);
     // SAFETY: a terminated path. The altered search finds the effect
     // libraries the loader loads from its own folder.

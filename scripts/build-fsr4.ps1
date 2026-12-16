@@ -28,7 +28,7 @@ trap { Write-Host "FSR 4 ERROR: $($_.Exception.Message)"; Write-Host $_.Invocati
 # una carpeta sin espacios.
 if ($Work -match ' ') { $Work = Join-Path $env:LOCALAPPDATA 'TodoVice67\fsr4-sdk' }
 $commit = '01446e6a74888bf349652fcf2cbf5f642d30c2bf'
-$stamp = "todovice-fsr4-int8+mfg v2 $commit"
+$stamp = "todovice-fsr4-int8+mfg v3 $commit"
 $stampFile = Join-Path $Out 'TODOVICE-FSR4.txt'
 
 if ((Test-Path -LiteralPath (Join-Path $Out 'amd_fidelityfx_upscaler_dx12.dll')) -and
@@ -207,11 +207,19 @@ if ($code) { throw "Frame generation x4: MSBuild fallo ($code)" }
 $fgDll = Join-Path $fx 'framegeneration\dx12\x64\Release\amd_fidelityfx_framegeneration_dx12.dll'
 if (-not (Test-Path -LiteralPath $fgDll)) { throw "Frame generation x4: no aparece $fgDll" }
 
+# El cargador firmado de AMD rechaza DLL que no firmo AMD ("upscaler versions none"):
+# se compila el cargador abierto del SDK, que carga las nuestras.
+$ldSln = Join-Path $fx 'api\dx12\amd_fidelityfx_loader_dx12_2022.sln'
+& $msbuild $ldSln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:VcpkgEnableManifest=false
+if ($LASTEXITCODE) { throw "FSR 4: MSBuild del cargador fallo ($LASTEXITCODE)" }
+$ldDll = Join-Path $fx 'api\dx12\x64\Release\amd_fidelityfx_loader_dx12.dll'
+if (-not (Test-Path -LiteralPath $ldDll)) { throw "FSR 4: no aparece $ldDll" }
+
 # --- Install -----------------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Copy-Item -LiteralPath $dll -Destination $Out -Force
 Copy-Item -LiteralPath $fgDll -Destination $Out -Force
-Copy-Item -LiteralPath (Join-Path $fx 'signedbin\amd_fidelityfx_loader_dx12.dll') -Destination $Out -Force
+Copy-Item -LiteralPath $ldDll -Destination $Out -Force
 Set-Content -LiteralPath (Join-Path $Out 'TODOVICE-MFG.txt') -Value 'AMD frame generation x2/x3/x4 (TodoVice 67)'
 $license = Join-Path $fx 'license.txt'
 if (Test-Path -LiteralPath $license) { Copy-Item -LiteralPath $license -Destination (Join-Path $Out 'LICENSE-AMD.txt') -Force }
