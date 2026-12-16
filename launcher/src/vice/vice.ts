@@ -520,9 +520,12 @@ function leerMetricas(texto: string): boolean {
   if (/frame generation: off|frame generation is off for the rest/.test(texto)) { m.generados = 0; cambio = true }
   const d = /DLSS: feature made render=(\d+)x(\d+) output=(\d+)x(\d+) perf_quality=(\d)(?: preset="(\w)")?/.exec(texto)
   if (d) {
-    m.reescalador = 'DLSS'; m.render = `${d[2]}p`; m.salida = `${d[4]}p`; m.modo = modosDlss[d[5]] ?? ''
+    m.reescalador = 'DLSS'; m.render = `${d[1]}x${d[2]}`; m.salida = `${d[3]}x${d[4]}`; m.modo = modosDlss[d[5]] ?? ''
     m.modelo = d[6] ? `${d[6]} (Transformer, DLSS 4)` : ''; cambio = true
   }
+  // FSR / XeSS: resolución interna y final del contexto del reescalador.
+  const fr = /FidelityFX context upscaler="\w+".*?max_render=(\d+)x(\d+) max_upscale=(\d+)x(\d+)/.exec(texto)
+  if (fr && !d) { m.render = `${fr[1]}x${fr[2]}`; m.salida = `${fr[3]}x${fr[4]}`; cambio = true }
   const u = /the title made its FidelityFX context upscaler="(\w+)"/.exec(texto)
   if (u && !d) { m.reescalador = u[1] === 'FSR' ? 'FSR 3.1' : u[1]; cambio = true }
   return cambio

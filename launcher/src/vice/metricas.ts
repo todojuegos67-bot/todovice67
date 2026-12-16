@@ -37,7 +37,10 @@ function pintar(): void {
   if (juego?.reescalador) {
     const col = juego.reescalador === 'DLSS' ? verde : juego.reescalador.startsWith('FSR') ? rojo : juego.reescalador === 'XeSS' ? azul : naranja
     filas.push(['Escala', juego.modo ? `${juego.reescalador} · ${juego.modo}` : juego.reescalador, col])
-    if (juego.render) filas.push(['Resol.', `${juego.render} → ${juego.salida}`, col])
+    if (juego.render) {
+      filas.push(['Interna', juego.render, col])
+      filas.push(['Final', juego.salida || '—', col])
+    }
     if (juego.modelo) filas.push(['Modelo', juego.modelo, col])
   }
   const gen = juego?.generados ?? 0

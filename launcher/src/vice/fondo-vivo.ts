@@ -17,10 +17,10 @@ void main(){
     float altura = clamp((base.y - uv.y) / 0.62, 0., 1.);
     float doblez = pow(altura, 1.7);
     float viento = 0.62 + 0.38 * (0.5 + 0.5*sin(t*0.21)) * (0.5 + 0.5*sin(t*0.13 + 1.7));
-    float ang = (sin(t*0.62) * 0.7 + sin(t*1.37 + 1.1) * 0.3) * 0.0105 * viento * doblez;
+    float ang = (sin(t*0.78) * 0.62 + sin(t*1.61 + 1.1) * 0.26 + sin(t*2.9 + 0.4) * 0.12) * 0.021 * viento * doblez;
     vec2 giro = vec2(-d.y, d.x) * ang;                  // rotación pequeña alrededor de la base
     float puntas = smoothstep(0.03, 0.17, length((uv - copa) * vec2(1.7778, 1.)));
-    vec2 temblor = vec2(sin(t*3.1 + uv.y*38. + uv.x*21.), cos(t*2.6 + uv.x*33.)) * 0.0011 * puntas * viento * doblez;
+    vec2 temblor = vec2(sin(t*3.6 + uv.y*38. + uv.x*21.) + 0.5*sin(t*6.1 + uv.y*71.), cos(t*3.1 + uv.x*33.) + 0.5*cos(t*5.3 + uv.x*64.)) * 0.0024 * puntas * viento * doblez;
     uv -= (vec2(giro.x / 1.7778, giro.y) + temblor) * m.g;
   }
   // Agua: ondulación del reflejo.
@@ -36,10 +36,24 @@ void main(){
   c += vec3(1.,.72,.48) * exp(-r*r*140.) * (0.05 + 0.03*sin(t*1.4)) * m.a;
   float rayos = pow(abs(sin(a*9. + t*0.12)), 14.) + 0.6*pow(abs(sin(a*5. - t*0.08 + 1.)), 18.);
   c += vec3(1.,.78,.6) * rayos * exp(-r*4.5) * 0.035 * m.a;
-  // Logo: barrido de luz y pulso de neón en las letras.
-  float diag = uv.x + uv.y*0.45, pos = fract(t/5.5)*0.9 + 0.02;
-  c += exp(-pow((diag - pos)/0.018, 2.)) * 0.75 * m.b;
-  c += c * m.b * (0.03*sin(t*2.6));
+  // Logo: (1) barrido de luz con borde de color, cada 4,5 s; (2) respiración de neón (rosa-cian);
+  // (3) destellos en forma de estrella que aparecen y se apagan sobre las letras. Solo en las letras (m.b).
+  if (m.b > 0.003) {
+    // Solo la cara de las letras (lo claro), no el contorno oscuro ni la sombra de debajo.
+    float cara = smoothstep(0.38, 0.72, dot(c, vec3(0.3, 0.59, 0.11))) * m.b;
+    float diag = uv.x + uv.y*0.45, fase = fract(t/4.5), pos = fase*1.1 - 0.05;
+    float banda = exp(-pow((diag - pos)/0.022, 2.)), nucleo = exp(-pow((diag - pos)/0.006, 2.));
+    vec3 tinte = mix(vec3(1.,.55,.9), vec3(.55,.95,1.), smoothstep(-0.02, 0.02, diag - pos));
+    c += (banda * 0.45 * tinte + nucleo * 0.55) * cara;
+    vec3 neon = mix(vec3(1.,.25,.75), vec3(.2,.9,1.), 0.5 + 0.5*sin(t*0.9));
+    c += neon * cara * (0.05 + 0.04*sin(t*2.2));
+    vec2 celda = floor(uv * vec2(46., 26.)), dentro = fract(uv * vec2(46., 26.)) - 0.5;
+    float azar = h(celda), vida = fract(t*0.35 + azar*7.);
+    float brillo = step(0.86, azar) * pow(sin(vida*3.14159), 6.);
+    vec2 q = dentro * vec2(46./26., 1.) * 2.4;
+    float estrella = exp(-abs(q.x)*14.) * exp(-abs(q.y)*2.2) + exp(-abs(q.y)*14.) * exp(-abs(q.x)*2.2);
+    c += vec3(1.,.96,.88) * estrella * brillo * 1.2 * cara;
+  }
   gl_FragColor = vec4(c, 1.);
 }`
 
