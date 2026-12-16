@@ -1380,6 +1380,7 @@ fn feeder() {
                         || IN_WAIT.load(Ordering::Relaxed) != 0
                         || AT_PHASES.load(Ordering::Relaxed)
                         || WARMING_CACHE.load(Ordering::Relaxed)
+                        || IN_RUNTIME.load(Ordering::Relaxed) != 0
                         || feeds_always())
                 {
                     // SAFETY: the heartbeat of this build of the title
@@ -1405,6 +1406,25 @@ fn feeder() {
             tracing::warn!(error = %e, "title's watchdog: no thread to feed it");
         }
     });
+}
+
+/// Calls into the FidelityFX runtime under way ([`FeedingWatchdog`]).
+static IN_RUNTIME: AtomicU64 = AtomicU64::new(0);
+
+/// While alive, the title's watchdog is fed: a runtime call (FSR 4) that
+/// makes its pipelines on first use holds the title's frame with no
+/// pipeline wait of ours.
+pub struct FeedingWatchdog(());
+impl FeedingWatchdog {
+    pub fn new() -> Self {
+        IN_RUNTIME.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+impl Drop for FeedingWatchdog {
+    fn drop(&mut self) {
+        IN_RUNTIME.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Times the watchdog was fed ([`feeder`]).

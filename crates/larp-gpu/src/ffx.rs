@@ -265,6 +265,31 @@ pub struct Api {
 }
 
 static API: OnceLock<Api> = OnceLock::new();
+static REAL: OnceLock<Api> = OnceLock::new();
+
+fn real() -> &'static Api {
+    REAL.get().expect("FidelityFX runtime loaded")
+}
+unsafe extern "C" fn g_create(c: *mut Context, d: *mut Header, a: *const c_void) -> u32 {
+    let _w = crate::pipeline::FeedingWatchdog::new();
+    unsafe { (real().create)(c, d, a) }
+}
+unsafe extern "C" fn g_destroy(c: *mut Context, a: *const c_void) -> u32 {
+    let _w = crate::pipeline::FeedingWatchdog::new();
+    unsafe { (real().destroy)(c, a) }
+}
+unsafe extern "C" fn g_configure(c: *mut Context, d: *const Header) -> u32 {
+    let _w = crate::pipeline::FeedingWatchdog::new();
+    unsafe { (real().configure)(c, d) }
+}
+unsafe extern "C" fn g_query(c: *mut Context, d: *mut Header) -> u32 {
+    let _w = crate::pipeline::FeedingWatchdog::new();
+    unsafe { (real().query)(c, d) }
+}
+unsafe extern "C" fn g_dispatch(c: *mut Context, d: *const Header) -> u32 {
+    let _w = crate::pipeline::FeedingWatchdog::new();
+    unsafe { (real().dispatch)(c, d) }
+}
 
 /// The runtime, once [`prepare`] loaded it.
 pub fn api() -> Option<&'static Api> {
@@ -407,7 +432,11 @@ fn load() -> Result<String, String> {
             dispatch: std::mem::transmute::<usize, Dispatch>(dispatch),
         }
     };
-    let _ = API.set(api);
+    // Every call goes through a guard that feeds the title's watchdog: the
+    // first FSR 4 dispatch makes its INT8 pipelines, which the NVIDIA
+    // driver compiled for over 30 s in one run (16/12, watchdog 0xC0000005).
+    let _ = REAL.set(api);
+    let _ = API.set(Api { create: g_create, destroy: g_destroy, configure: g_configure, query: g_query, dispatch: g_dispatch });
     let names = |kind| {
         let v: Vec<String> = versions(kind).into_iter().map(|(_, name)| name).collect();
         if v.is_empty() { "none".to_owned() } else { v.join(", ") }

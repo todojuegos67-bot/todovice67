@@ -1335,6 +1335,8 @@ pub fn use_pipeline_cache(dir: std::path::PathBuf) {
 
 /// The title's watchdog heartbeat is at `at` (`larp_loader::watchdog_heartbeat`):
 /// while the title's threads wait for pipelines it is fed ([`make`]).
+pub use make::FeedingWatchdog;
+
 pub fn feed_watchdog_at(at: usize) {
     make::feed_watchdog_at(at);
 }
