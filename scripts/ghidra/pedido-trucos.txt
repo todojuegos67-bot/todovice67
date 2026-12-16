@@ -1,0 +1,10 @@
+hash:weapon_pistol
+hash:weapon_carbinerifle
+hash:weapon_assaultrifle
+hash:weapon_rpg
+hash:weapon_unarmed
+hash:player_zero
+hash:adder
+hash:zentorno
+hash:infernus
+hash:banshee

@@ -55,7 +55,7 @@ function gruposGraficos(): Fila[] { return gruposGraf.map(g => G(g.key, g.nombre
 const modoF1 = location.hash === '#f1'
 const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
-  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
+  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'Trucos': 'Cheats', 'Invencible': 'Invincible', 'Dinero +1.000.000': 'Money +1,000,000', 'Todas las armas': 'All weapons', 'Vehículo delante': 'Vehicle in front', 'Crear': 'Spawn', 'Dar': 'Give', 'En pruebas: los trucos aún no actúan en el juego.': 'Testing: cheats do not affect the game yet.', 'Truco enviado: ': 'Cheat sent: ', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
   'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Ultra (PC)': 'Ultra (PC)', 'Perfil base': 'Base profile', 'Calidad PC': 'PC quality',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
@@ -68,7 +68,7 @@ const EN: Record<string, string> = {
 }
 const trad = (es: string) => (ingles ? EN[es] ?? es : es)
 
-type Pestana = 'graficos' | 'pantalla' | 'teclado' | 'juego' | 'avanzado'
+type Pestana = 'graficos' | 'pantalla' | 'teclado' | 'juego' | 'avanzado' | 'trucos'
 const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[] = [
   { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
     ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
@@ -346,7 +346,7 @@ function aplicarCalidadPc(n: string): void {
 
 function pintarF1(): void {
   const app = document.getElementById('app')!
-  const tabs: [Pestana, string][] = [['graficos', trad('Gráficos')], ['teclado', trad('Teclado y ratón')]]
+  const tabs: [Pestana, string][] = [['graficos', trad('Gráficos')], ['teclado', trad('Teclado y ratón')], ['trucos', trad('Trucos')]]
   if (!tabs.some(([id]) => id === s.pestana)) s.pestana = 'graficos'
   app.innerHTML = `<div class="tv-f1-velo"></div>
   <aside class="tv-cajon tv-f1">
@@ -356,6 +356,7 @@ function pintarF1(): void {
     <nav class="tv-pestanas">${tabs.map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
     <div class="tv-cajon-cuerpo">
       ${gruposF1.filter(g => g.pestana === s.pestana).map(g => `<details class="tv-grupo" open><summary>${esc(trad(g.titulo))}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
+      ${s.pestana === 'trucos' ? trucosHtml() : ''}
       ${s.pestana === 'teclado' ? tecladoHtml().replace('<details class="tv-grupo">', '<details class="tv-grupo" open>') : ''}
     </div>
     <button class="tv-f1-salir" id="tv-f1-salir">${s.salirPendiente ? trad('Pulsa otra vez para salir del juego') : trad('Salir del juego')}</button>
@@ -369,8 +370,33 @@ function pintarF1(): void {
   { const c = $<HTMLSelectElement>('tv-calidad-pc'); if (c) c.onchange = () => aplicarCalidadPc(c.value) }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-pestana]')) b.onclick = () => { s.pestana = b.dataset.pestana as Pestana; pintarF1() }
   $('tv-f1-salir')!.onclick = salirDelJuego
+  conectarTrucos()
   conectarFilas()
   marcarFoco()
+}
+
+// ---- Trucos (F1): el lanzador escribe órdenes en %TEMP%\\TodoVice67-trucos.txt y el núcleo las lee.
+// En pruebas: aún no están conectadas a las funciones del juego (falta localizarlas con Ghidra).
+const vehiculosTruco: [string, string][] = [['adder', 'Adder'], ['zentorno', 'Zentorno'], ['infernus', 'Infernus'], ['banshee', 'Banshee'], ['sultan', 'Sultan']]
+function trucosHtml(): string {
+  return `<details class="tv-grupo tv-trucos" open><summary>${trad('Trucos')}</summary>
+    <div class="tv-f1-pie">${trad('En pruebas: los trucos aún no actúan en el juego.')}</div>
+    <label class="tv-fila"><span>${trad('Invencible')}</span><select id="tv-t-invencible">${opcionesSelect('0', [['0', trad('No')], ['1', trad('Sí')]])}</select></label>
+    <div class="tv-fila"><span>${trad('Dinero +1.000.000')}</span><button data-truco="dinero=1000000">${trad('Dar')}</button></div>
+    <div class="tv-fila"><span>${trad('Todas las armas')}</span><button data-truco="armas=todas">${trad('Dar')}</button></div>
+    <label class="tv-fila"><span>${trad('Vehículo delante')}</span><select id="tv-t-vehiculo">${opcionesSelect('adder', vehiculosTruco)}</select></label>
+    <div class="tv-fila"><span></span><button id="tv-t-crear">${trad('Crear')}</button></div>
+  </details>`
+}
+function enviarTruco(cmd: string): void {
+  void invoke('enviar_truco', { cmd }).then(() => aviso(trad('Truco enviado: ') + cmd)).catch(e => aviso(String(e), true))
+}
+function conectarTrucos(): void {
+  const inv = $<HTMLSelectElement>('tv-t-invencible')
+  if (!inv) return
+  inv.onchange = () => enviarTruco(`invencible=${inv.value}`)
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-truco]')) b.onclick = () => enviarTruco(b.dataset.truco!)
+  $('tv-t-crear')!.onclick = () => enviarTruco(`vehiculo=${$<HTMLSelectElement>('tv-t-vehiculo')!.value}`)
 }
 
 // Salir del juego desde F1: hay que confirmarlo pulsando otra vez (en 4 s).
@@ -386,7 +412,7 @@ function salirDelJuego(): void {
 
 // ---- Mando en F1: cruceta/stick para moverse y cambiar valores, LB/RB y LT/RT para las pestañas, A aceptar, B cerrar.
 function enfocables(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>('#tv-preset, #tv-calidad-pc, .tv-cajon-cuerpo select, .tv-cajon-cuerpo input[type=range], #tv-f1-salir')]
+  return [...document.querySelectorAll<HTMLElement>('#tv-preset, #tv-calidad-pc, .tv-cajon-cuerpo select, .tv-cajon-cuerpo input[type=range], .tv-trucos button, #tv-f1-salir')]
 }
 function marcarFoco(): void {
   const lista = enfocables()
@@ -398,7 +424,7 @@ function marcarFoco(): void {
   el.scrollIntoView({ block: 'nearest' })
 }
 function cambiarPestana(paso: number): void {
-  const ids: Pestana[] = ['graficos', 'teclado']
+  const ids: Pestana[] = ['graficos', 'teclado', 'trucos']
   const i = Math.max(0, ids.indexOf(s.pestana))
   s.pestana = ids[(i + paso + ids.length) % ids.length]; s.foco = 0; pintarF1()
 }

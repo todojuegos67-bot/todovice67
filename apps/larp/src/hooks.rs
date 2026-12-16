@@ -3325,3 +3325,125 @@ mod backbuffer_budget_tests {
         }
     }
 }
+
+/// TodoVice 67 (`LARP_TV_POLLWAIT=1`, apagado por defecto): el hilo
+/// principal espera entre fotogramas en +0x23cf716, un bucle que pregunta
+/// "¿listo?" (+0x23cb280) y, si no, llama a +0x92eca0 con ECX=1 (al parecer
+/// un Sleep(1 ms)). Esa llamada (+0x23cf724) pasa a ser nuestra: espera
+/// corta (pausas y ceder el procesador) para volver a preguntar antes; si
+/// la espera dura más de unos ms, vuelve a la llamada original para no
+/// quemar un núcleo.
+pub mod poll_wait {
+    use std::cell::Cell;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+    /// `MOV ECX,1` en +0x23cf71f.
+    const MOV: usize = 0x23C_F71F;
+    const MOV_BYTES: [u8; 5] = [0xB9, 0x01, 0x00, 0x00, 0x00];
+    /// `CALL +0x92eca0` en +0x23cf724.
+    const CALL: usize = 0x23C_F724;
+    const CALL_BYTES: [u8; 5] = [0xE8, 0x77, 0xF5, 0x55, 0xFE];
+    /// `CALL +0x313550` en +0x23cf729.
+    const NEXT: usize = 0x23C_F729;
+    const NEXT_BYTES: [u8; 5] = [0xE8, 0x22, 0x3E, 0xF4, 0xFD];
+    const SLEEP: usize = 0x92_ECA0;
+    /// Una espera más larga que esto vuelve al Sleep original.
+    const BUSY_LIMIT: Duration = Duration::from_millis(3);
+    /// Entre dos llamadas de la misma espera pasa mucho menos que esto.
+    const EPISODE_GAP: Duration = Duration::from_millis(2);
+    const SPINS: u32 = 64;
+
+    type Original = unsafe extern "system" fn(u32) -> u64;
+    static ORIGINAL: OnceLock<Original> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+    static POLLS: AtomicU64 = AtomicU64::new(0);
+    static FAST: AtomicU64 = AtomicU64::new(0);
+    static SLOW: AtomicU64 = AtomicU64::new(0);
+    static LAST_LOG_MS: AtomicU64 = AtomicU64::new(0);
+
+    thread_local! {
+        static EPISODE: Cell<Option<(Instant, Instant)>> = const { Cell::new(None) };
+    }
+
+    fn enabled() -> bool {
+        std::env::var("LARP_TV_POLLWAIT").is_ok_and(|s| matches!(s.trim(), "1" | "on" | "true"))
+    }
+
+    pub fn install(hash: &str, base: usize) {
+        if !enabled() {
+            return;
+        }
+        if !BUILD.eq_ignore_ascii_case(hash) {
+            tracing::warn!("hook: poll wait no disponible para esta versión");
+            return;
+        }
+        // SAFETY: imagen mapeada, antes de que corra el título.
+        let matches = unsafe {
+            std::slice::from_raw_parts((base + MOV) as *const u8, 5) == MOV_BYTES
+                && std::slice::from_raw_parts((base + CALL) as *const u8, 5) == CALL_BYTES
+                && std::slice::from_raw_parts((base + NEXT) as *const u8, 5) == NEXT_BYTES
+        };
+        if !matches {
+            tracing::warn!("hook: poll wait no instalado (los bytes en +0x23cf71f no coinciden)");
+            return;
+        }
+        // SAFETY: destino de la llamada verificada arriba.
+        let original = unsafe { std::mem::transmute::<usize, Original>(base + SLEEP) };
+        if ORIGINAL.set(original).is_err() {
+            return;
+        }
+        START.get_or_init(Instant::now);
+        // SAFETY: el cargador vuelve a comprobar la llamada; solo se
+        // redirige esta llamada, el resto de +0x92eca0 sigue igual.
+        match unsafe { larp_loader::call_site(base + CALL, &CALL_BYTES, wait as *const () as usize) } {
+            Ok(()) => tracing::info!("hook: installed poll wait (+0x23cf724, espera corta en vez de Sleep 1 ms)"),
+            Err(error) => tracing::warn!(%error, "hook: poll wait no instalado"),
+        }
+    }
+
+    unsafe extern "system" fn wait(ms: u32) -> u64 {
+        let now = Instant::now();
+        POLLS.fetch_add(1, Ordering::Relaxed);
+        let start = EPISODE.with(|e| {
+            let start = match e.get() {
+                Some((start, last)) if now.duration_since(last) < EPISODE_GAP => start,
+                _ => now,
+            };
+            e.set(Some((start, now)));
+            start
+        });
+        log_counters(now);
+        if now.duration_since(start) > BUSY_LIMIT {
+            SLOW.fetch_add(1, Ordering::Relaxed);
+            let original = *ORIGINAL.get().expect("instalado antes de la llamada");
+            // SAFETY: la función del título con su argumento original.
+            return unsafe { original(ms) };
+        }
+        FAST.fetch_add(1, Ordering::Relaxed);
+        for _ in 0..SPINS {
+            std::hint::spin_loop();
+        }
+        std::thread::yield_now();
+        0
+    }
+
+    fn log_counters(now: Instant) {
+        let Some(start) = START.get() else { return };
+        let ms = now.duration_since(*start).as_millis() as u64;
+        let last = LAST_LOG_MS.load(Ordering::Relaxed);
+        if ms.saturating_sub(last) < 10_000
+            || LAST_LOG_MS.compare_exchange(last, ms, Ordering::Relaxed, Ordering::Relaxed).is_err()
+        {
+            return;
+        }
+        tracing::info!(
+            polls = POLLS.load(Ordering::Relaxed),
+            fast = FAST.load(Ordering::Relaxed),
+            slow = SLOW.load(Ordering::Relaxed),
+            "hook: poll wait counters"
+        );
+    }
+}
