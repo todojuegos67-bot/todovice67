@@ -226,6 +226,13 @@ function filaHtml(f: Fila): string {
   }
   const def = s.defs.get(f.key)
   if (!def) return ''
+  // Ajustes que el juego solo lee al arrancar (la resolución): se guardan en la configuración del
+  // lanzador, no en settings.ini (allí se rechazan y volvían a "Predeterminado").
+  if (def.launchOnly && f.key in (s.config.launch as unknown as Record<string, unknown>)) {
+    const ops: [string, string][] = [['default', ingles ? 'Default' : texto('default')], ...def.choices.map(c => [c, c] as [string, string])]
+    return `<label class="tv-fila" title="${esc(def.description)}"><span>${esc(ingles ? def.label : f.nombre)}</span>
+      <select data-lanz="${f.key}">${opcionesSelect(lanzamiento(f.key) || 'default', ops)}</select></label>`
+  }
   if (f.key === 'upscaler_sharpening') {
     // Deslizador: de "sin nitidez" a 1.0, el valor exacto que usa el reescalador (RCAS/CAS).
     const ops = def.choices
