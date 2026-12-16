@@ -7533,7 +7533,7 @@ fn late_line(frames: f64) {
         return;
     }
     let s: Vec<f64> = LATE_STATS.iter().map(|s| s.swap(0, Ordering::Relaxed) as f64 / frames).collect();
-    tracing::debug!(
+    tracing::info!(
         "submissions sent ahead per frame: {:.1} in {:.1} settles, {:.1} ms waiting for the card in them; \
          settled for: a synchronous submission or present {:.1}, a wait for a memory value {:.1}, \
          title memory changed under shader writes {:.1}, title memory read {:.1} (by a buffer copy {:.1}, a fill of upload memory {:.1}, \
@@ -7560,7 +7560,7 @@ fn late_line(frames: f64) {
         let most = LAND_STATS[0].swap(0, Ordering::Relaxed);
         let longest = LAND_STATS[1].swap(0, Ordering::Relaxed) as f64 / 1000.0;
         let r = crate::queue::release_waited().map(|us| us as f64 / 1000.0 / frames);
-        tracing::debug!(
+        tracing::info!(
             "landed lists: at most {most} waiting at once for their reset, {longest:.2} ms the longest from a landing to its reset; \
              waiting to look at what queues hold, per frame: the title's queue calls {:.2} ms, its presents {:.2}, \
              fence signals {:.2}, the thread that looks after a landing {:.2}, the memory value watcher {:.2}",
@@ -7573,7 +7573,7 @@ fn late_line(frames: f64) {
     }
     {
         let w: Vec<f64> = LATE_WAITED.iter().map(|w| w.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames).collect();
-        tracing::debug!(
+        tracing::info!(
             "of the waiting for the card in settles, per frame, by what settled: a synchronous submission or present {:.1} ms, \
              a wait for a memory value {:.1}, title memory changed under shader writes {:.1}, \
              title memory read {:.1}, a step of ours {:.1}, lists in the air {:.1}, a blocking fence wait {:.1}",
@@ -7590,7 +7590,7 @@ fn late_line(frames: f64) {
     {
         let r: Vec<u64> = READ_SETTLES.iter().map(|r| r.swap(0, Ordering::Relaxed)).collect();
         let n = r[0].max(1) as f64;
-        tracing::debug!(
+        tracing::info!(
             "settles for title memory read per frame (with the relay): {:.1}, each {:.1} ms; flights in the air when \
              one began {:.1}, still in the air when it ended {:.1} (the card kept busy behind it), {:.1} of them \
              left nothing in the air (the card idle until the next submission is prepared); {:.1} ms of the \
@@ -7612,7 +7612,7 @@ fn late_line(frames: f64) {
             r[7] as f64 / 1e3 / frames,
         );
         let l: Vec<u64> = FILL_LATE.iter().map(|r| r.swap(0, Ordering::Relaxed)).collect();
-        tracing::debug!(
+        tracing::info!(
             "  fills of upload memory that met flights' writes when their submission began, per frame \
              (on: {}): {:.1}; done on the card in their list's prelude {:.1} ({:.3} MB, in {:.1} \
              lists' preludes, each a barrier that waits for the work before it, the copies and a barrier for the \
