@@ -500,6 +500,7 @@ fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
 #[cfg(feature = "diagnostics")]
 fn diagnostics() {
     larp_loader::dump_stacks_on_schedule();
+    larp_loader::perfil_si_se_pide();
     larp_hle::modules::audio::timing_probe();
 }
 
