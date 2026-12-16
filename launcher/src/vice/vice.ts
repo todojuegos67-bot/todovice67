@@ -378,13 +378,15 @@ function pintarF1(): void {
 // ---- Trucos (F1): el lanzador escribe órdenes en %TEMP%\\TodoVice67-trucos.txt y el núcleo las lee.
 // En pruebas: aún no están conectadas a las funciones del juego (falta localizarlas con Ghidra).
 const vehiculosTruco: [string, string][] = [['adder', 'Adder'], ['zentorno', 'Zentorno'], ['infernus', 'Infernus'], ['banshee', 'Banshee'], ['sultan', 'Sultan']]
+let trucoInvencible = '0'
+let trucoVehiculo = 'adder'
 function trucosHtml(): string {
   return `<details class="tv-grupo tv-trucos" open><summary>${trad('Trucos')}</summary>
     <div class="tv-f1-pie">${trad('En pruebas: los trucos aún no actúan en el juego.')}</div>
-    <label class="tv-fila"><span>${trad('Invencible')}</span><select id="tv-t-invencible">${opcionesSelect('0', [['0', trad('No')], ['1', trad('Sí')]])}</select></label>
+    <label class="tv-fila"><span>${trad('Invencible')}</span><select id="tv-t-invencible">${opcionesSelect(trucoInvencible, [['0', trad('No')], ['1', trad('Sí')]])}</select></label>
     <div class="tv-fila"><span>${trad('Dinero +1.000.000')}</span><button data-truco="dinero=1000000">${trad('Dar')}</button></div>
     <div class="tv-fila"><span>${trad('Todas las armas')}</span><button data-truco="armas=todas">${trad('Dar')}</button></div>
-    <label class="tv-fila"><span>${trad('Vehículo delante')}</span><select id="tv-t-vehiculo">${opcionesSelect('adder', vehiculosTruco)}</select></label>
+    <label class="tv-fila"><span>${trad('Vehículo delante')}</span><select id="tv-t-vehiculo">${opcionesSelect(trucoVehiculo, vehiculosTruco)}</select></label>
     <div class="tv-fila"><span></span><button id="tv-t-crear">${trad('Crear')}</button></div>
   </details>`
 }
@@ -394,9 +396,11 @@ function enviarTruco(cmd: string): void {
 function conectarTrucos(): void {
   const inv = $<HTMLSelectElement>('tv-t-invencible')
   if (!inv) return
-  inv.onchange = () => enviarTruco(`invencible=${inv.value}`)
+  inv.onchange = () => { trucoInvencible = inv.value; enviarTruco(`invencible=${inv.value}`) }
+  const veh = $<HTMLSelectElement>('tv-t-vehiculo')!
+  veh.onchange = () => { trucoVehiculo = veh.value }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-truco]')) b.onclick = () => enviarTruco(b.dataset.truco!)
-  $('tv-t-crear')!.onclick = () => enviarTruco(`vehiculo=${$<HTMLSelectElement>('tv-t-vehiculo')!.value}`)
+  $('tv-t-crear')!.onclick = () => enviarTruco(`vehiculo=${veh.value}`)
 }
 
 // Salir del juego desde F1: hay que confirmarlo pulsando otra vez (en 4 s).

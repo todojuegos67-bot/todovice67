@@ -701,6 +701,7 @@ fn main() {
             metricas::metricas_muestra,
             metricas::metricas_juego,
             metricas::fsr4_listo,
+            metricas::enviar_truco,
             metricas::metricas_aviso,
             metricas::menu_f1,
             platform::check_setup,

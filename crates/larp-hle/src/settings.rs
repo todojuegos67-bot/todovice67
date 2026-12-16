@@ -636,6 +636,7 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
         applied: false,
     });
     watch_file();
+    crate::trucos::iniciar();
 }
 
 /// TodoVice 67: el menú F1 del lanzador está abierto (lo marca con un archivo en la carpeta

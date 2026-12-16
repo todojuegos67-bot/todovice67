@@ -330,6 +330,20 @@ pub fn fsr4_listo(larp_exe: std::path::PathBuf) -> bool {
     larp_exe.parent().is_some_and(|dir| dir.join("fsr4").join("TODOVICE-FSR4.txt").is_file())
 }
 
+/// TodoVice 67: trucos del menú F1. Añade la orden (una por línea) a `%TEMP%\\TodoVice67-trucos.txt`;
+/// el núcleo (larp-hle/trucos.rs) la lee y borra el archivo.
+#[tauri::command]
+pub fn enviar_truco(cmd: String) -> Result<(), String> {
+    use std::io::Write;
+    let linea = cmd.trim().replace(['\r', '\n'], "");
+    if linea.is_empty() {
+        return Err("orden vacía".into());
+    }
+    let ruta = std::env::temp_dir().join("TodoVice67-trucos.txt");
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&ruta).map_err(|e| e.to_string())?;
+    writeln!(f, "{linea}").map_err(|e| e.to_string())
+}
+
 static FORZADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Abre el panel F8 mientras el driver compila FSR 4 (el juego no se pinta y parece colgado)
