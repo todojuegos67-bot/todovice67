@@ -2049,27 +2049,127 @@ pub(crate) fn window_use() -> [u64; 7] {
 /// again. Called before a submission starts, by the thread that submits.
 pub(crate) fn let_go_idle() {
     const IDLE_FRAMES: u64 = 4;
+    // `LARP_TV_VRAM=1` (TodoVice, default off): while the card is past its
+    // target, windows whose copy is in the card's memory are let go after
+    // [`tv_vram::IDLE_MS`] instead of the RAM-dependent timeout (10 s with
+    // RAM to spare). Off: `over` is false and every line below is as before.
+    let over = tv_vram::card_over();
+    let shortened = std::cell::Cell::new(0u64);
+    let idle_for = |s: &Shadow, idle_ms: u64| {
+        let used = s.used.load(Ordering::Relaxed);
+        if crate::host::long_ago(used, idle_ms, IDLE_FRAMES) {
+            return Some(false);
+        }
+        (over && (s.mapped || s.card.is_some()) && crate::host::long_ago(used, idle_ms.min(tv_vram::IDLE_MS), IDLE_FRAMES))
+            .then_some(true)
+    };
     let_go_idle_with(
         &LOOSE,
         &CARDED,
         crate::host::sample_shadow_ram,
         |s, idle_ms| {
             // A window of memory the GPU owns holds its bytes alone: kept.
-            !s.owned && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, IDLE_FRAMES)
+            !s.owned && idle_for(s, idle_ms).is_some()
         },
         |s, idle_ms| {
-            !s.owned
-                && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, IDLE_FRAMES)
+            let early = match idle_for(s, idle_ms) {
+                Some(early) => early,
+                None => return false,
+            };
+            let go = !s.owned
                 && crate::host::references(&s.buffer) == 1
                 // An off-grid descriptor can keep just an alias alive.
                 && s.lines.as_ref().is_none_or(|lines| {
                     lines.made.try_lock().is_ok_and(|made| {
                         made.iter().all(|(_, alias)| crate::host::references(alias) == 1)
                     })
-                })
+                });
+            if go && early {
+                shortened.set(shortened.get() + s.len);
+            }
+            go
         },
         retire_idle,
     );
+    tv_vram::note(shortened.get());
+}
+
+/// `LARP_TV_VRAM=1` (TodoVice): the copies of windows in the card's memory
+/// let go sooner while the card is past its target, and a line every 30 s
+/// with what that gave back.
+mod tv_vram {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    /// The idle time after which a window copied to the card is let go
+    /// while the card is past its target: the timeout the layer already
+    /// uses with under 2 GB of RAM free (`crate::host::ram_idle_ms`).
+    pub(super) const IDLE_MS: u64 = 2_000;
+
+    pub(super) fn enabled() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var("LARP_TV_VRAM").is_ok_and(|v| v.trim() == "1");
+            if on {
+                tracing::info!(idle_ms = IDLE_MS, "TV_VRAM: on: card copies of idle windows let go sooner while the card is past its target");
+            }
+            on
+        })
+    }
+
+    /// Whether the card is past its target now (always false when off).
+    pub(super) fn card_over() -> bool {
+        enabled() && crate::cardmem::figures().is_some_and(|f| f.budget != 0 && f.used > f.target())
+    }
+
+    /// Bytes and copies let go only by the shorter timeout, in all and
+    /// since the last line; when the last line was said (ms since start).
+    static SAVED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+    static LAST_LINE: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn note(bytes: u64) {
+        if !enabled() {
+            return;
+        }
+        if bytes != 0 {
+            SAVED[0].fetch_add(bytes, Relaxed);
+            SAVED[1].fetch_add(bytes, Relaxed);
+            SAVED[2].fetch_add(1, Relaxed);
+        }
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+        let last = LAST_LINE.load(Relaxed);
+        if now.saturating_sub(last) < 30_000 || LAST_LINE.compare_exchange(last, now, Relaxed, Relaxed).is_err() {
+            return;
+        }
+        let (on_card, all) = super::loose_on_card();
+        let f = crate::cardmem::figures();
+        tracing::info!(
+            saved_30s_mb = SAVED[1].swap(0, Relaxed) >> 20,
+            saved_total_mb = SAVED[0].load(Relaxed) >> 20,
+            let_go_early = SAVED[2].load(Relaxed),
+            windows_on_card_mb = on_card >> 20,
+            windows_all_mb = all >> 20,
+            card_mb = f.map_or(0, |f| f.used >> 20),
+            target_mb = f.map_or(0, |f| f.target() >> 20),
+            "TV_VRAM: idle window copies on the card let go early (re-made on the next read)"
+        );
+    }
+}
+
+/// The bytes of the copies of windows now alive: in the card's memory, and
+/// in all. Each copy once (a window may stand under several keys).
+fn loose_on_card() -> (u64, u64) {
+    let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+    let mut seen = std::collections::HashSet::new();
+    let (mut card, mut all) = (0, 0);
+    for s in loose.values().filter(|s| seen.insert(Arc::as_ptr(s) as usize)) {
+        all += s.len;
+        if s.mapped || s.card.is_some() {
+            card += s.len;
+        }
+    }
+    (card, all)
 }
 
 // Adapted from ExzoTikStyle's LarpCity #6291, based on ZerefDragnee1l's #3987.
