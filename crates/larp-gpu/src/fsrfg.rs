@@ -632,8 +632,9 @@ pub(crate) fn swap_chain_asked() -> bool {
             _ => None,
         })
     });
-    // TodoVice 67 (16/12): por defecto el camino de VODKA (su HUD va bien); el de AMD solo con =1.
-    env.unwrap_or(false)
+    // TodoVice 67 (16/12): con la copia sin HUD tomada antes de Scaleform, vuelve el presentador de AMD
+    // (como Demon's Souls) por defecto con FSR; =0 → camino de VODKA con el ritmo de AMD.
+    env.unwrap_or_else(crate::dlssfg::fsr_chosen)
 }
 
 /// Whether the swap chain the title presents on is AMD's.
