@@ -781,6 +781,9 @@ pub(crate) fn share_pool() -> bool {
         std::sync::LazyLock::new(|| match std::env::var("LARP_ALIAS_SHARE").as_deref() {
             Ok("1") => Some(true),
             Ok("0") => Some(false),
+            // TodoVice `LARP_TV_ALIAS=1`: share the pool's host copies as the
+            // title shares its pages, on any card (default off).
+            _ if std::env::var("LARP_TV_ALIAS").as_deref() == Ok("1") => Some(true),
             _ => None,
         });
     // By the first figures there are, and then for the run: the budget
