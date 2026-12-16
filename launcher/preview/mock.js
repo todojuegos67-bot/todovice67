@@ -21,7 +21,7 @@ const replies = {
   load_settings: settings, save_settings: settings, check_setup:'[]', inspect_game_dir:null,
   check_update: { currentVersion:'0.7.5', latestVersion:'0.7.6', updateAvailable:new URLSearchParams(location.search).has('act'), releaseName:'', releaseUrl:'', notes:'', assetUrl:null, assetSize:null, checksumsUrl:null },
   list_mods: { mods:[], vise:null }, load_bindings: { source:{path:'bindings.ini',digest:null}, error:null, bindings:{ enabled:true, sensitivity:0.1, nativeAim:true, aimSensitivity:0.003, invertY:false, menuMouse:true, prompts:'auto', keyboardDriving:true, vehicleAutoCenter:'auto', nativeActions:true, autoPadLayout:true, wheelWeaponSwitch:true, sprintMode:'hold', keys:{} } },
-  resolve_game_path: ['E:\\Grand Theft Auto VI\\_game','E:\\Grand Theft Auto VI\\_game\\game_scarlett_master.exe'], save_config:null, runtime_status: [], current_saves: { slots:[] }, find_saves: [], list_save_backups: [],
+  resolve_game_path: ['E:\\Grand Theft Auto VI\\_game','E:\\Grand Theft Auto VI\\_game\\game_scarlett_master.exe'], save_config:null, metricas_muestra:{cpu:23,ramUsadaGb:21.4,ramTotalGb:64,commitUsadoGb:30.1,commitTotalGb:96,gpu:{uso:97,temperatura:64,relojMhz:2760,vramUsadaMb:13300,vramTotalMb:16303}}, runtime_status: [], current_saves: { slots:[] }, find_saves: [], list_save_backups: [],
 }
 let cb = 0
 window.__TAURI_INTERNALS__ = {

@@ -6,7 +6,8 @@ import fondo from './fondo.webp'
 import mascaras from './mascaras.png'
 import { fondoVivo, relojDeArena } from './fondo-vivo'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
+import type { EstadoJuego } from './metricas'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as abrirDialogo } from '@tauri-apps/plugin-dialog'
 import { ShaderStats } from '../shaderStats'
@@ -130,6 +131,7 @@ const s = {
   teclas: undefined as BindingsPayload | undefined,
   aviso: '',
   abriendo: false,
+  metricas: { fps: 0, ms: 0, render: '', salida: '', reescalador: '', modo: '', modelo: '', fg: '', perfil: '' } as EstadoJuego,
   actualizacion: undefined as UpdateInfo | undefined,
   progresoAct: undefined as UpdateProgress | undefined,
 }
@@ -329,6 +331,31 @@ async function instalarActualizacion(): Promise<void> {
   } catch (e) { s.progresoAct = undefined; aviso(String(e), true); pintar() }
 }
 
+// Lee del registro del juego lo que enseña el panel F8 y se lo manda.
+const modosDlss: Record<string, string> = { '0': 'Rendimiento', '1': 'Equilibrado', '2': 'Calidad', '3': 'Ultra rendimiento', '4': 'Ultra calidad', '5': 'DLAA' }
+function leerMetricas(texto: string): boolean {
+  const m = s.metricas
+  let cambio = false
+  const f = /([0-9.]+) fps, ([0-9.]+) ms\/frame/.exec(texto)
+  if (f) { m.fps = Number(f[1]); m.ms = Number(f[2]); cambio = true }
+  const d = /DLSS: feature made render=(\d+)x(\d+) output=(\d+)x(\d+) perf_quality=(\d)(?: preset="(\w)")?/.exec(texto)
+  if (d) {
+    m.reescalador = 'DLSS'; m.render = `${d[2]}p`; m.salida = `${d[4]}p`; m.modo = modosDlss[d[5]] ?? ''
+    m.modelo = d[6] ? `${d[6]} (Transformer, DLSS 4)` : ''; cambio = true
+  }
+  const u = /the title made its FidelityFX context upscaler="(\w+)"/.exec(texto)
+  if (u && !d) { m.reescalador = u[1] === 'FSR' ? 'FSR 3.1' : u[1]; cambio = true }
+  return cambio
+}
+
+function estadoMetricas(): EstadoJuego {
+  const fg = valor('frame_generation')
+  const gen = valor('frame_generator')
+  s.metricas.fg = fg !== 'default' && fg !== 'off' ? `${gen === 'fsr' ? 'AMD FSR' : gen === 'xess' ? 'Intel XeSS' : 'DLSS'} ${fg}` : ''
+  s.metricas.perfil = s.config.launch.console === 'series-x' ? 'Perfil Series X' : 'Perfil Series S'
+  return s.metricas
+}
+
 async function guardarConfig(): Promise<void> {
   await invoke('save_config', { config: s.config })
 }
@@ -456,6 +483,7 @@ async function iniciar(): Promise<void> {
   await listen<ProcessStatus>('process-status', ({ payload }) => {
     const antes = s.proceso
     s.proceso = payload
+    void invoke('metricas_juego', { activo: payload.active && payload.kind === 'play' }).catch(() => {})
     if (payload.kind === 'play' && payload.active && !antes?.active) { s.abriendo = true; window.setTimeout(() => { s.abriendo = false; pintarShaders() }, 25000) }
     if (!payload.active) s.abriendo = false
     if (!payload.active && antes?.active) {
@@ -469,13 +497,16 @@ async function iniciar(): Promise<void> {
   })
   await listen<{ text: string }[]>('process-log', ({ payload }) => {
     let cambio = false
-    for (const l of payload) cambio = s.shaders.ingest(l.text) || cambio
+    let met = false
+    for (const l of payload) { cambio = s.shaders.ingest(l.text) || cambio; met = leerMetricas(l.text) || met }
     if (cambio) pintarShaders()
+    if (met) void emit('metricas-estado', estadoMetricas())
   })
   await listen<UpdateProgress>('update-progress', ({ payload }) => {
     s.progresoAct = payload
     const t = document.querySelector('#tv-act-aviso span'); if (t) t.textContent = progresoTexto()
   })
+  await listen('metricas-pide', () => void emit('metricas-estado', estadoMetricas()))
   s.boot = await invoke<Bootstrap>('bootstrap')
   s.config = s.boot.config
   s.defs = new Map(s.boot.definitions.map(d => [d.key, d]))

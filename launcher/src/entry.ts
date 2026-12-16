@@ -4,7 +4,9 @@ const avanzado = (() => {
   try { return localStorage.getItem('tv67.avanzado') === '1' } catch { return false }
 })()
 
-if (avanzado) {
+if (location.hash === '#metricas') {
+  void import('./vice/metricas').then(m => m.iniciarPanel())
+} else if (avanzado) {
   void import('./main').then(() => {
     const volver = document.createElement('button')
     volver.className = 'tv-volver'

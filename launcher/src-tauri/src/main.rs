@@ -7,6 +7,7 @@ mod diagnostics;
 mod first_run;
 mod hardware;
 mod instance;
+mod metricas;
 mod mods;
 mod pcsetup;
 mod platform;
@@ -680,6 +681,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            metricas::vigilar_teclas(app.handle());
             if let Err(error) = setup_launcher(app.handle()) {
                 startup_failure(app.handle(), error);
             }
@@ -695,6 +697,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             bootstrap,
+            metricas::metricas_muestra,
+            metricas::metricas_juego,
             platform::check_setup,
             platform::install_compiler_ipc,
             platform::import_launcher_settings,
