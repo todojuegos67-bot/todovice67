@@ -99,8 +99,8 @@ mod win {
         (0..4).any(|i| {
             let mut estado = XINPUT_STATE::default();
             // SAFETY: solo lee el estado del mando en una estructura nuestra.
-            unsafe { XInputGetState(i, &mut estado) } == 0
-                && estado.Gamepad.wButtons.0 & 0x0030 == 0x0030 // START | BACK
+            let leido = unsafe { XInputGetState(i, &mut estado) };
+            leido == 0 && estado.Gamepad.wButtons.0 & 0x0030 == 0x0030 // START | BACK
         })
     }
 
