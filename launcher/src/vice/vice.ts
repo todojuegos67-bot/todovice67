@@ -432,7 +432,7 @@ function pintar(): void {
         <div class="tv-fila tv-ruta"><span>Carpeta del juego</span><code>${esc(s.config.paths.gameDir || 'Sin elegir')}</code>
           <button id="tv-carpeta">${listo ? 'Cambiar' : 'Elegir'}</button></div>
         <div class="tv-fila"><span>Componentes (DLSS, FSR, XeSS…)</span>
-          <button id="tv-componentes">${s.componentesFaltan ? `Instalar (${s.componentesFaltan})` : 'Comprobar'}</button></div>
+          <button id="tv-componentes">${s.componentesFaltan ? `Faltan ${s.componentesFaltan}: instalar` : 'Todo instalado ✓'}</button></div>
         <div class="tv-fila"><span>Shaders</span><button id="tv-preparar">Preparar ahora</button></div>
       </details>` : ''}
       ${grupos.filter(g => (g.pestana ?? 'avanzado') === s.pestana).map((g, i) => `<details class="tv-grupo"${s.pestana === 'graficos' || i === 0 ? ' open' : ''}><summary>${esc(g.titulo)}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
@@ -572,12 +572,14 @@ async function comprobarComponentes(instalar: boolean): Promise<void> {
   if (!s.config.paths.larpExe) return
   try {
     aviso(instalar ? 'Descargando componentes…' : '')
-    const lista = await invoke<{ status: string }[]>(instalar ? 'install_runtimes' : 'runtime_status',
+    const lista = await invoke<{ id: string; status: string }[]>(instalar ? 'install_runtimes' : 'runtime_status',
       instalar ? { larpExe: s.config.paths.larpExe, id: null } : { larpExe: s.config.paths.larpExe })
-    s.componentesFaltan = lista.filter(p => String(p.status).toLowerCase() === 'missing').length
+    // Los experimentales de DLSS 5 (renderizado neuronal) no cuentan: no hacen falta para jugar.
+    const opcionales = ['dlss-nr', 'dlss-nr-compat']
+    s.componentesFaltan = lista.filter(p => String(p.status).toLowerCase() === 'missing' && !opcionales.includes(p.id)).length
     if (instalar) aviso('Componentes instalados.')
     const b = $('tv-componentes')
-    if (b) b.textContent = s.componentesFaltan ? `Instalar (${s.componentesFaltan})` : 'Comprobar'
+    if (b) b.textContent = s.componentesFaltan ? `Faltan ${s.componentesFaltan}: instalar` : 'Todo instalado ✓'
   } catch (e) { aviso(String(e), true) }
 }
 
