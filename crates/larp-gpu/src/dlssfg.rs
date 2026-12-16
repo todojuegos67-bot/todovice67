@@ -222,6 +222,12 @@ fn most_for(generator: Generator, offered: u32, said: u32) -> u32 {
     }
 }
 
+/// TodoVice 67: whether FSR's frame generation is the generator chosen
+/// (AMD's swap chain is made by default then, [`crate::fsrfg::swap_chain_asked`]).
+pub(crate) fn fsr_chosen() -> bool {
+    !crate::xefg::on() && chosen() == Generator::Fsr
+}
+
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
 /// can generate, else FSR where it can.
 fn chosen() -> Generator {
@@ -1843,7 +1849,7 @@ pub(crate) fn present(
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
-                "frame generation: DLSS-G asked on AMD's FSR swap chain (LARP_TV_FSR_SWAPCHAIN=1); not available \
+                "frame generation: DLSS-G asked on AMD's FSR swap chain (made because FSR was chosen at start; LARP_TV_FSR_SWAPCHAIN=0 avoids it); restart the game for DLSS-G, not available \
                  there, choose FSR frame generation (said once)"
             );
         }
@@ -2122,7 +2128,12 @@ pub(crate) fn present(
         // its Present generates the frame before it and shows and paces
         // both. Our pacer is bypassed: nothing waits.
         p.pace.reset();
+        // The floor (two refresh periods between the title's presents: one
+        // between the pictures AMD shows) and the real shown intervals.
+        crate::fsrfg::amd_floor();
+        crate::fsrfg::sample_shown(&p.swap_chain);
         p.show(host, Shown::Kept);
+        crate::fsrfg::sample_shown(&p.swap_chain);
         AMD_PRESENTS.fetch_add(1, Relaxed);
         return true;
     }
@@ -2707,6 +2718,12 @@ pub(crate) fn before_resize() {
     }
     let mut presenting = held(&PRESENTING);
     let Some(p) = presenting.as_mut() else { return };
+    // TodoVice 67: AMD's swap chain generates nothing across the resize
+    // (its buffers and format change); the next frame given configures it on.
+    if let Some(feature) = p.feature.as_ref() {
+        feature.context.pause_swap_chain();
+        crate::fsrfg::wait_for_amd_presents();
+    }
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
     p.waiting.clear();
     p.pace.reset();
@@ -2786,6 +2803,7 @@ pub(crate) fn report(frames: f64) {
                  (no present count from it)"
             ),
         }
+        crate::fsrfg::report_shown();
     }
     {
         let mut s = held(&INTERVALS);

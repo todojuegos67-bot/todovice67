@@ -334,6 +334,11 @@ pub(crate) struct Sample {
     pub(crate) pool_milli: u64,
     /// The level the card alone asks for, or zero without a usable budget.
     pub(crate) card_floor: u32,
+    /// TodoVice 67: whether a lowering may happen now (the level held at
+    /// least [`HOLD_MS`] since it last changed, and the card well under its
+    /// target, [`pressure_tick`]): a level lowered too soon is raised again
+    /// seconds later and the textures bounce (missing, then back).
+    pub(crate) may_lower: bool,
 }
 
 pub(crate) const MOST_PRESSURE: u32 = 4;
@@ -379,8 +384,8 @@ impl Pressure {
             self.calm = 0;
             return None;
         }
-        self.calm += 1;
-        if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
+        self.calm = self.calm.saturating_add(1);
+        if self.level > 0 && s.may_lower && self.calm >= LOWER_FRAMES << self.bounces {
             self.calm = 0;
             self.level -= 1;
             self.since_lower = 0;
@@ -475,12 +480,41 @@ pub(crate) fn pressure_tick(frame: u64) {
     let next_budget = pressure_figures(card)
         .and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
+    // TodoVice 67: with the copies' eviction on (`LARP_TV_VRAM`), the card
+    // past its target thins nothing until it has been past it for
+    // [`EVICT_FIRST_MS`] in a row: the idle copies go first (they go after
+    // 2 s idle), then the textures if that was not enough. Held at the
+    // level it has meanwhile (no raise, no lowering by it).
+    let now = tv_clock_ms();
+    let card_floor = {
+        let mut over = TV_OVER_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+        if card_floor == 0 {
+            *over = None;
+            card_floor
+        } else {
+            let since = *over.get_or_insert(now);
+            if crate::shadow::tv_vram_on() && now.saturating_sub(since) < EVICT_FIRST_MS {
+                card_floor.min(p.level)
+            } else {
+                card_floor
+            }
+        }
+    };
+    let changed_at = TV_CHANGED_AT.load(Relaxed);
+    let room = card.is_none_or(|f| f.budget == 0 || f.used.saturating_add(LOWER_ROOM) < f.target());
+    let may_lower = room && (changed_at == 0 || now.saturating_sub(changed_at) >= HOLD_MS);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    tv_card_line(now, card);
+    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor, may_lower }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
+        TV_CHANGED_AT.store(now.max(1), Relaxed);
         tracing::info!(
             level,
+            card_used_mb = card.map_or(0, |f| f.used >> 20),
+            card_target_mb = card.map_or(0, |f| f.target() >> 20),
+            card_budget_mb = card.map_or(0, |f| f.budget >> 20),
+            hold_s = HOLD_MS / 1000,
             pool_mb = used >> 20,
             budget_mb = budget >> 20,
             refused,
@@ -496,6 +530,45 @@ pub(crate) fn pressure_tick(frame: u64) {
         drop(g);
         summary(level, used, budget, refused, f, interval);
     }
+}
+
+/// TodoVice 67: a level of the streaming pressure holds at least this
+/// long (ms) before it may be lowered (VODKA's lowered after 450 calm
+/// frames, 7.5 s at 60, and the textures bounced every few seconds).
+const HOLD_MS: u64 = 60_000;
+/// TodoVice 67: with `LARP_TV_VRAM` on, how long (ms) the card must be past
+/// its target before the pressure may thin for it (the copies' eviction
+/// first, `crate::shadow`).
+const EVICT_FIRST_MS: u64 = 5_000;
+/// TodoVice 67: a lowering only with this much room under the target, so
+/// the textures it brings back do not put the card over again at once.
+const LOWER_ROOM: u64 = 512 << 20;
+/// When the card went past its target (ms of [`tv_clock_ms`]), while it is.
+static TV_OVER_SINCE: Mutex<Option<u64>> = Mutex::new(None);
+/// When the pressure level last changed (ms of [`tv_clock_ms`]; 0: never).
+static TV_CHANGED_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Milliseconds since the first call (at least 1).
+fn tv_clock_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// TodoVice 67: the card's memory every 5 s while more than 12 GB is used.
+fn tv_card_line(now: u64, card: Option<Figures>) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let Some(f) = card else { return };
+    if f.used <= 12 << 30 || now.saturating_sub(LAST.load(Relaxed)) < 5_000 {
+        return;
+    }
+    LAST.store(now, Relaxed);
+    tracing::info!(
+        card_used_mb = f.used >> 20,
+        card_target_mb = f.target() >> 20,
+        card_budget_mb = f.budget >> 20,
+        level = PRESSURE_LEVEL.load(Relaxed),
+        "TV card memory (every 5 s over 12 GB)"
+    );
 }
 
 /// Free space in the texture heaps the pool's next textures are placed in,
@@ -948,8 +1021,8 @@ mod tests {
     }
 
     // LarpCity PR #5691: the streaming pressure.
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0 };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0 };
+    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0, may_lower: true };
+    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0, may_lower: true };
     const OVER_TARGET: Sample = Sample { card_floor: CARD_OVER_MOST, ..CALM };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
@@ -1122,6 +1195,17 @@ mod tests {
         assert_eq!(run(&mut p, over, RAISE_FRAMES), [4]);
         assert!(run(&mut p, OVER_TARGET, LOWER_FRAMES * 2 - 1).is_empty());
         assert_eq!(p.step(OVER_TARGET), Some(3));
+    }
+
+    #[test]
+    fn a_level_is_not_lowered_while_held() {
+        let mut p = Pressure::default();
+        run(&mut p, PRESSED, RAISE_FRAMES * 2);
+        let held = Sample { may_lower: false, ..CALM };
+        assert!(run(&mut p, held, LOWER_FRAMES * 100).is_empty());
+        assert_eq!(p.level, 2);
+        // Calm enough already: lowered as soon as it may be.
+        assert_eq!(run(&mut p, CALM, 1), [1]);
     }
 
     #[test]

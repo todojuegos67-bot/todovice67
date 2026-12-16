@@ -298,6 +298,9 @@ pub(crate) struct Context {
     linked: AtomicU64,
     /// Configured off on that swap chain for a frame presented as it is.
     paused: AtomicBool,
+    /// A reference on that swap chain, so it outlives the configuring off
+    /// in [`Drop`] (the presenting side lets its own go first).
+    keep: Mutex<Option<windows::core::IUnknown>>,
 }
 
 // SAFETY: the runtime's handle, used under [`crate::dlssfg`]'s lock.
@@ -396,7 +399,7 @@ impl Context {
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, linked: AtomicU64::new(0), paused: AtomicBool::new(false) })
+        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, linked: AtomicU64::new(0), paused: AtomicBool::new(false), keep: Mutex::new(None) })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
@@ -470,7 +473,11 @@ impl Context {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
         if amd_swap_chain {
-            self.linked.store(f.swap_chain as u64, Relaxed);
+            if self.linked.swap(f.swap_chain as u64, Relaxed) != f.swap_chain as u64 {
+                // SAFETY: the presenting side's live swap chain; a reference of our own.
+                let held = unsafe { windows::core::IUnknown::from_raw_borrowed(&f.swap_chain) }.cloned();
+                *self.keep.lock().unwrap_or_else(|e| e.into_inner()) = held;
+            }
             self.paused.store(false, Relaxed);
         }
         let mut camera = CameraInfo {
@@ -558,6 +565,34 @@ impl Context {
 const CREATE_FGSWAPCHAIN_FOR_HWND_DX12: u64 = 0x0003_0006;
 /// `FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_WAIT_FOR_PRESENTS_DX12`.
 const DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12: u64 = 0x0003_0007;
+/// `FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_DX12`.
+const CONFIGURE_FGSWAPCHAIN_KEYVALUE_DX12: u64 = 0x0003_0008;
+/// `FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING`.
+const FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING: u64 = 2;
+
+/// `ffxConfigureDescFrameGenerationSwapChainKeyValueDX12`.
+#[repr(C)]
+struct SwapChainKeyValue {
+    header: Header,
+    key: u64,
+    u64: u64,
+    ptr: *mut c_void,
+}
+
+const _: () = assert!(std::mem::size_of::<SwapChainKeyValue>() == 40);
+
+/// `FfxApiSwapchainFramePacingTuning` (`ffx_framegeneration_api_types.h`):
+/// the only pacing knobs AMD's swap chain has; no floor of its own.
+#[repr(C)]
+struct FramePacingTuning {
+    safety_margin_ms: f32,
+    variance_factor: f32,
+    allow_hybrid_spin: bool,
+    hybrid_spin_time: u32,
+    allow_wait_for_single_object_on_fence: bool,
+}
+
+const _: () = assert!(std::mem::size_of::<FramePacingTuning>() == 20);
 
 /// `ffxCreateContextDescFrameGenerationSwapChainForHwndDX12`.
 #[repr(C)]
@@ -585,14 +620,19 @@ unsafe impl Send for AmdSwapChain {}
 static AMD_SWAP_CHAIN: Mutex<Option<AmdSwapChain>> = Mutex::new(None);
 static AMD_ON: AtomicBool = AtomicBool::new(false);
 
-/// Whether `LARP_TV_FSR_SWAPCHAIN=1` asks for AMD's swap chain (off by default).
+/// Whether AMD's swap chain is made: on by default when the generator
+/// chosen is FSR's (`LARP_TV_FSR_SWAPCHAIN=0` turns it off,
+/// `LARP_TV_FSR_SWAPCHAIN=1` makes it whatever the generator).
 pub(crate) fn swap_chain_asked() -> bool {
-    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ASKED.get_or_init(|| {
-        std::env::var("LARP_TV_FSR_SWAPCHAIN")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
-    })
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let env = *ASKED.get_or_init(|| {
+        std::env::var("LARP_TV_FSR_SWAPCHAIN").ok().and_then(|v| match v.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" => Some(false),
+            "1" | "on" | "true" => Some(true),
+            _ => None,
+        })
+    });
+    env.unwrap_or_else(crate::dlssfg::fsr_chosen)
 }
 
 /// Whether the swap chain the title presents on is AMD's.
@@ -661,6 +701,7 @@ pub(crate) fn swap_chain(
         unsafe { (api.destroy)(&mut context, std::ptr::null()) };
         return None;
     };
+    let tuned = tune_pacing(context);
     *previous = Some(AmdSwapChain { context, swap_chain: made.as_raw() as usize });
     AMD_ON.store(true, Relaxed);
     tracing::info!(
@@ -668,10 +709,149 @@ pub(crate) fn swap_chain(
         height = desc.Height,
         format = desc.Format.0,
         buffers = desc.BufferCount,
+        refresh_hz = refresh_hz(),
+        pacing_tuning = tuned,
         "FSR FG: AMD swapchain on (FidelityFX frame interpolation swap chain presents and paces FSR frame \
-         generation; our pacer is bypassed for FSR; LARP_TV_FSR_SWAPCHAIN=1)"
+         generation; our pacer is bypassed for FSR; on by default with FSR, LARP_TV_FSR_SWAPCHAIN=0 off)"
     );
     Some(made)
+}
+
+/// AMD's pacing tuned on the swap chain's context: 0.1 ms safety margin
+/// and 0.1 variance (AMD's defaults), hybrid spin on (sleeps, then spins
+/// the last 2 timer periods), fences waited by spinning (exact). Whether
+/// the runtime took it.
+fn tune_pacing(context: ffx::Context) -> bool {
+    let Some(api) = ffx::api() else { return false };
+    let mut tuning = FramePacingTuning {
+        safety_margin_ms: 0.1,
+        variance_factor: 0.1,
+        allow_hybrid_spin: true,
+        hybrid_spin_time: 2,
+        allow_wait_for_single_object_on_fence: false,
+    };
+    let desc = SwapChainKeyValue {
+        header: Header::new(CONFIGURE_FGSWAPCHAIN_KEYVALUE_DX12),
+        key: FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING,
+        u64: 0,
+        ptr: (&raw mut tuning).cast(),
+    };
+    let mut context = context;
+    // SAFETY: the swap chain's context; descriptions that live until the call
+    // returns (the runtime copies the values).
+    let result = unsafe { (api.configure)(&mut context, &desc.header) };
+    if result != OK {
+        tracing::warn!(result, "FSR FG: AMD swap chain: frame pacing tuning not taken");
+    }
+    result == OK
+}
+
+/// The primary display's refresh rate (Hz); 60 where it is not known.
+pub(crate) fn refresh_hz() -> u32 {
+    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+    // SAFETY: the current mode of the primary display into a sized struct.
+    let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool();
+    if ok && mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency } else { 60 }
+}
+
+/// TodoVice 67: the pacing floor on AMD's swap chain (as in the Demon's
+/// Souls port: no two pictures closer than one refresh). AMD's swap chain
+/// shows two pictures for each of the title's presents and has no floor of
+/// its own, so the title's presents to it are held at least two refresh
+/// periods apart (8.3 ms at 240 Hz: 240 pictures a second at most). Sleeps
+/// to 1 ms before, then spins. Called right before the present.
+pub(crate) fn amd_floor() {
+    use std::time::{Duration, Instant};
+    static PERIOD_NS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let period = Duration::from_nanos(*PERIOD_NS.get_or_init(|| 1_000_000_000 / u64::from(refresh_hz())) * 2);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(at) = *last {
+        let due = at + period;
+        let now = Instant::now();
+        if due > now {
+            FLOOR_WAITS.fetch_add(1, Relaxed);
+            let left = due - now;
+            if left > Duration::from_millis(1) {
+                std::thread::sleep(left - Duration::from_millis(1));
+            }
+            while Instant::now() < due {
+                std::hint::spin_loop();
+            }
+        }
+    }
+    *last = Some(Instant::now());
+}
+
+/// Title presents the floor held back since the last report.
+pub(crate) static FLOOR_WAITS: AtomicU64 = AtomicU64::new(0);
+
+/// TodoVice 67: the pictures AMD's swap chain really showed, from DXGI's
+/// frame statistics of the swap chain under it (`GetFrameStatistics` is
+/// forwarded to the real one): the last sample (present count, QPC of its
+/// vblank), the intervals in ms, and how many were exact (one present
+/// between two samples; otherwise the time is split evenly).
+static SHOWN: Mutex<(Option<(u32, i64)>, Vec<f32>, u64)> = Mutex::new((None, Vec::new(), 0));
+
+/// Samples the swap chain's frame statistics (call before and after each present).
+pub(crate) fn sample_shown(swap_chain: &IDXGISwapChain3) {
+    use windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS;
+    static FREQ: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    let freq = *FREQ.get_or_init(|| {
+        let mut f = 0i64;
+        // SAFETY: a writable i64.
+        let _ = unsafe { windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&mut f) };
+        f.max(1)
+    });
+    let mut stats = DXGI_FRAME_STATISTICS::default();
+    // SAFETY: a live swap chain and a writable struct.
+    if unsafe { swap_chain.GetFrameStatistics(&mut stats) }.is_err() {
+        return;
+    }
+    let mut s = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let now = (stats.PresentCount, stats.SyncQPCTime);
+    if let Some((count, qpc)) = s.0 {
+        let n = now.0.wrapping_sub(count);
+        let dt = now.1 - qpc;
+        if n == 0 || dt <= 0 {
+            return;
+        }
+        if n < 16 && s.1.len() < 100_000 {
+            let ms = (dt as f64 * 1000.0 / freq as f64 / f64::from(n)) as f32;
+            s.1.extend(std::iter::repeat_n(ms, n as usize));
+            if n == 1 {
+                s.2 += 1;
+            }
+        }
+    }
+    s.0 = Some(now);
+}
+
+/// The report's line of the pictures AMD's swap chain showed.
+pub(crate) fn report_shown() {
+    let (mut v, exact) = {
+        let mut s = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let exact = std::mem::take(&mut s.2);
+        (std::mem::take(&mut s.1), exact)
+    };
+    let held = FLOOR_WAITS.swap(0, Relaxed);
+    if v.len() < 20 {
+        tracing::info!("  FSR FG AMD swapchain shown: too few frame statistics ({}; GetFrameStatistics may be refused windowed)", v.len());
+        return;
+    }
+    let changes: Vec<f32> = v.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    v.sort_by(f32::total_cmp);
+    let mut c = changes;
+    c.sort_by(f32::total_cmp);
+    let q = |v: &[f32], p: f32| v[((v.len() - 1) as f32 * p) as usize];
+    tracing::info!(
+        "  FSR FG AMD swapchain shown (DXGI frame statistics, real pictures): {} pictures, between them median {:.2} ms, \
+         5% {:.2}, 95% {:.2}, 99% {:.2}, longest {:.2}; change from one to the next median {:.2} ms, 95% {:.2}, 99% {:.2}; \
+         {} intervals exact, the rest split evenly between samples; floor held {} title presents ({} Hz)",
+        v.len(), q(&v, 0.5), q(&v, 0.05), q(&v, 0.95), q(&v, 0.99), v[v.len() - 1],
+        q(&c, 0.5), q(&c, 0.95), q(&c, 0.99), exact, held, refresh_hz()
+    );
 }
 
 /// Waits for AMD's swap chain's presents in the air (bounded by the runtime).
@@ -728,6 +908,7 @@ impl Context {
         let linked = self.linked.swap(0, Relaxed);
         if linked != 0 {
             unlink(self.handle, linked as *mut c_void);
+            self.keep.lock().unwrap_or_else(|e| e.into_inner()).take();
             tracing::info!("FSR FG: AMD swap chain: frame generation off (switch guard)");
         }
     }

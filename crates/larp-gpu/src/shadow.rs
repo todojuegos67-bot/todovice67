@@ -333,7 +333,7 @@ fn card_for(size: u64, spilled: &mut bool) -> Option<ID3D12Resource> {
     }
     // Only while the card has room by the layer's budget
     // (`crate::cardmem::may_place`), and [`CARD_MOST`] at most.
-    if !crate::cardmem::may_place(size) {
+    if !crate::cardmem::may_place(size) || !tv_vram::may_remake(size) {
         *spilled = true;
         return None;
     }
@@ -434,7 +434,7 @@ pub(crate) fn race(kind: usize, what: impl FnOnce() -> String) {
 /// window, if it is to be there ([`WINDOW_MAPPED_MOST`]).
 fn window_mapped_for(size: u64, spilled: &mut bool) -> Option<(ID3D12Resource, *mut u8)> {
     let host = host()?;
-    let room = crate::cardmem::may_place(size);
+    let room = crate::cardmem::may_place(size) && tv_vram::may_remake(size);
     if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > WINDOW_MAPPED_MOST {
         if room {
             MAPPED[0].fetch_sub(size, Ordering::Relaxed);
@@ -2109,12 +2109,61 @@ mod tv_vram {
     pub(super) fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var("LARP_TV_VRAM").is_ok_and(|v| v.trim() == "1");
+            // On by default; `LARP_TV_VRAM=0` turns it off.
+            let on = !std::env::var("LARP_TV_VRAM")
+                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
             if on {
-                tracing::info!(idle_ms = IDLE_MS, "TV_VRAM: on: card copies of idle windows let go sooner while the card is past its target");
+                tracing::info!(
+                    idle_ms = IDLE_MS,
+                    remake_mb_per_frame = REMAKE_PER_FRAME >> 20,
+                    "TV_VRAM: on (LARP_TV_VRAM=0 off): card copies of idle windows let go sooner while the card is \
+                     past its target; copies made again after that at most {} MB a frame",
+                    REMAKE_PER_FRAME >> 20
+                );
+            } else {
+                tracing::info!("TV_VRAM: off (LARP_TV_VRAM=0)");
             }
             on
         })
+    }
+
+    /// The most bytes of copies in the card's memory made in one frame
+    /// while [`REMAKE_WINDOW_MS`] has not passed since an early let-go:
+    /// the rest stay in the PC's memory (read over the bus, as when the card
+    /// is full) and move to the card later (`crate::cardmem::placeline`)
+    /// or when made again. No frame pays for a burst of copies at once.
+    pub(super) const REMAKE_PER_FRAME: u64 = 8 << 20;
+    const REMAKE_WINDOW_MS: u64 = 10_000;
+    /// When the last early let-go was (ms since start, 0: none); the frame
+    /// and the bytes made in it.
+    static LAST_EARLY: AtomicU64 = AtomicU64::new(0);
+    static REMAKE: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+    fn clock_ms() -> u64 {
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    }
+
+    /// Whether a copy of `size` bytes may be made in the card's memory now
+    /// (always, unless on and an early let-go was in the last 10 s and this
+    /// frame has made [`REMAKE_PER_FRAME`] already; the first of a frame
+    /// always may). Charged when it may.
+    pub(super) fn may_remake(size: u64) -> bool {
+        let last = LAST_EARLY.load(Relaxed);
+        if !enabled() || last == 0 || clock_ms().saturating_sub(last) > REMAKE_WINDOW_MS {
+            return true;
+        }
+        let frame = crate::frame::current();
+        if REMAKE[0].swap(frame, Relaxed) != frame {
+            REMAKE[1].store(0, Relaxed);
+        }
+        let before = REMAKE[1].fetch_add(size, Relaxed);
+        if before == 0 || before + size <= REMAKE_PER_FRAME {
+            return true;
+        }
+        REMAKE[1].fetch_sub(size, Relaxed);
+        REMAKE[2].fetch_add(1, Relaxed);
+        false
     }
 
     /// Whether the card is past its target now (always false when off).
@@ -2132,6 +2181,7 @@ mod tv_vram {
             return;
         }
         if bytes != 0 {
+            LAST_EARLY.store(clock_ms(), Relaxed);
             SAVED[0].fetch_add(bytes, Relaxed);
             SAVED[1].fetch_add(bytes, Relaxed);
             SAVED[2].fetch_add(1, Relaxed);
@@ -2152,9 +2202,16 @@ mod tv_vram {
             windows_all_mb = all >> 20,
             card_mb = f.map_or(0, |f| f.used >> 20),
             target_mb = f.map_or(0, |f| f.target() >> 20),
+            remakes_put_off = REMAKE[2].swap(0, Relaxed),
             "TV_VRAM: idle window copies on the card let go early (re-made on the next read)"
         );
     }
+}
+
+/// Whether `LARP_TV_VRAM` is on (by default; `crate::cardmem` waits for it
+/// before thinning textures for the card).
+pub(crate) fn tv_vram_on() -> bool {
+    tv_vram::enabled()
 }
 
 /// The bytes of the copies of windows now alive: in the card's memory, and
