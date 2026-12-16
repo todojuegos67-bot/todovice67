@@ -21,7 +21,6 @@ let fpsSuave = 0
 
 function pintar(): void {
   const filas: [string, string, string][] = []
-  if (juego?.compilando) filas.push(['FSR 4', `compilando shaders… ${juego.compilando} s (no está colgado, espera)`, naranja])
   const g = muestra?.gpu
   if (g) {
     filas.push(['GPU', `${String(g.uso).padStart(3)} %   ${g.temperatura} C`, naranja])

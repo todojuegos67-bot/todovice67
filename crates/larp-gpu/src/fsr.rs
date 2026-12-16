@@ -294,9 +294,148 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         runs = running.as_deref().unwrap_or("?"),
         "FSR: the title's upscaler context made"
     );
-    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
+    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running.clone();
+    // FSR 4: its INT8 pipelines are made at the first dispatch, which the
+    // NVIDIA driver compiled for 30-40 s in the title's frame (16/12, the
+    // runtime called from the render thread, the picture still). Made now,
+    // in the menu, on a thread of ours, with the compiling bar shown.
+    if running.as_deref().is_some_and(|r| r.starts_with('4')) {
+        let (flags, render, upscale) = (title.flags, title.max_render, title.max_upscale);
+        let chain_version = version;
+        let _ = std::thread::Builder::new().name("larp-fsr4-warm".into()).spawn(move || warm(flags, render, upscale, chain_version));
+    }
     let upscaler = Upscaler { handle: context, gap: false };
     (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(upscaler) })) }, ffx::OK)
+}
+
+/// One dispatch of a context of our own at the title's largest sizes, on
+/// textures and a queue of our own, so the runtime makes its pipelines here
+/// and not in the title's frame. Each size and quality is warmed once a run.
+fn warm(flags: u32, render: [u32; 2], upscale: [u32; 2], version: Option<u32>) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+    static DONE: Mutex<Vec<([u32; 2], [u32; 2])>> = Mutex::new(Vec::new());
+    {
+        let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+        if done.contains(&(render, upscale)) {
+            return;
+        }
+        done.push((render, upscale));
+    }
+    let started = std::time::Instant::now();
+    let (Some(api), Some(host), Some(mut backend)) = (ffx::api(), crate::host::host(), ffx::backend()) else { return };
+    let device = &host.device;
+    let texture = |w: u32, h: u32, format: DXGI_FORMAT, uav: bool| -> Option<ID3D12Resource> {
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(w.max(1)),
+            Height: h.max(1),
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: if uav { D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS } else { D3D12_RESOURCE_FLAG_NONE },
+            ..Default::default()
+        };
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let state = if uav { D3D12_RESOURCE_STATE_UNORDERED_ACCESS } else { D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE };
+        let mut out = None;
+        // SAFETY: plain creation with valid descriptions.
+        unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut out) }.ok()?;
+        out
+    };
+    let made = (|| {
+        let color = texture(render[0], render[1], DXGI_FORMAT_R16G16B16A16_FLOAT, false)?;
+        let depth = texture(render[0], render[1], DXGI_FORMAT_R32_FLOAT, false)?;
+        let vectors = texture(render[0], render[1], DXGI_FORMAT_R16G16_FLOAT, false)?;
+        let output = texture(upscale[0], upscale[1], DXGI_FORMAT_R16G16B16A16_FLOAT, true)?;
+        Some((color, depth, vectors, output))
+    })();
+    let Some((color, depth, vectors, output)) = made else {
+        tracing::warn!("FSR 4: warm-up skipped, its textures could not be made");
+        return;
+    };
+    let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
+    if version.is_some() {
+        backend.header.next = &mut version_desc.header;
+    }
+    let mut create = CreateUpscale {
+        header: Header { kind: ffx::CREATE_UPSCALE, next: &mut backend.header },
+        flags,
+        max_render: render,
+        max_upscale: upscale,
+        message: None,
+    };
+    let mut context: ffx::Context = std::ptr::null_mut();
+    // SAFETY: the runtime's call with a chain of our descriptions, alive for the call.
+    if unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) } != ffx::OK || context.is_null() {
+        tracing::warn!("FSR 4: warm-up skipped, the runtime made no context");
+        return;
+    }
+    // SAFETY: plain D3D12 calls on the host device with objects made here;
+    // the dispatch records into our open list with our live textures, and
+    // the context is destroyed only after the queue finished the list.
+    unsafe {
+        let run = || -> windows::core::Result<()> {
+            let queue: ID3D12CommandQueue =
+                device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })?;
+            let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+            let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None)?;
+            let none = ffx::Resource::NONE;
+            let d = DispatchUpscale {
+                header: Header::new(ffx::DISPATCH_UPSCALE),
+                command_list: list.as_raw(),
+                resources: [
+                    ffx::resource(&color, ffx::STATE_COMPUTE_READ),
+                    ffx::resource(&depth, ffx::STATE_COMPUTE_READ),
+                    ffx::resource(&vectors, ffx::STATE_COMPUTE_READ),
+                    none,
+                    none,
+                    none,
+                    ffx::resource(&output, ffx::STATE_UNORDERED_ACCESS),
+                ],
+                jitter: [0.0, 0.0],
+                vectors_scale: [render[0] as f32, render[1] as f32],
+                render,
+                upscale,
+                sharpen: 0,
+                sharpness: 0.0,
+                frame_ms: 16.6,
+                pre_exposure: 1.0,
+                reset: 1,
+                planes: [0.1, 10000.0],
+                fov: 1.0,
+                meters: 1.0,
+                flags: 0,
+            };
+            let result = (api.dispatch)(&mut context, &d.header);
+            list.Close()?;
+            if result == ffx::OK {
+                queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+                let event = CreateEventW(None, false, false, None)?;
+                queue.Signal(&fence, 1)?;
+                fence.SetEventOnCompletion(1, event)?;
+                WaitForSingleObject(event, INFINITE);
+                let _ = CloseHandle(event);
+            } else {
+                tracing::warn!(result, "FSR 4: warm-up dispatch refused");
+            }
+            Ok(())
+        };
+        if let Err(e) = run() {
+            tracing::warn!(error = %e, "FSR 4: warm-up failed");
+        }
+        (api.destroy)(&mut context, std::ptr::null());
+    }
+    tracing::info!(
+        render = format_args!("{}x{}", render[0], render[1]),
+        upscale = format_args!("{}x{}", upscale[0], upscale[1]),
+        ms = started.elapsed().as_millis() as u64,
+        "FSR 4: shaders ready before play"
+    );
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
