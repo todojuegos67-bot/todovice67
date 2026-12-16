@@ -356,7 +356,8 @@ fn run() {
             was_on = true;
             summary_at = Instant::now();
         }
-        let scale = larp_gpu::dlss::live() && larp_gpu::dlss::answers();
+        // La escala de render recrea los render targets (When::Reset): tirón. Solo con LARP_TV_FPS_ESCALA=1.
+        let scale = std::env::var("LARP_TV_FPS_ESCALA").is_ok_and(|v| v == "1") && larp_gpu::dlss::live() && larp_gpu::dlss::answers();
         let live = crate::settings::live();
         let base = |k: &str| base_now(k, scale, live);
         let ladder = ladder(&base, scale);
