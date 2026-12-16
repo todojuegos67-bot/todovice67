@@ -247,10 +247,39 @@ fn antilag(clock: &mut FrameClock) {
     let shown = f64::from(hz) * 0.97;
     let want = Duration::from_secs_f64(each as f64 / shown.max(1.0));
     let base = Duration::from_nanos(BASE_NS.load(Ordering::Relaxed));
-    let eff = base.max(want);
+    // Con frame gen, además, fotogramas reales a un ritmo que el juego aguante siempre
+    // (percentil 90 de los últimos ~2 s + 4 %): la mitad generada cae siempre en el centro.
+    let steady = if each > 1 { Duration::from_nanos(STEADY_NS.load(Ordering::Relaxed)) } else { Duration::ZERO };
+    let eff = base.max(want).max(steady);
     let now = clock.timer.as_ref().map(|t| t.interval);
     if now.is_none_or(|i| (i.as_nanos() as i128 - eff.as_nanos() as i128).abs() * 50 > eff.as_nanos() as i128) {
         clock.restart_at(eff);
+    }
+}
+
+/// Ritmo estable de Antilag Ultra con frame gen (ns, 0 = ninguno).
+static STEADY_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Lo llama la frame gen con el tiempo real entre fotogramas del juego.
+pub(crate) fn real_step(step: Duration) {
+    static RING: Mutex<(Vec<u32>, usize, Option<Instant>)> = Mutex::new((Vec::new(), 0, None));
+    let Ok(mut r) = RING.lock() else { return };
+    let us = step.as_micros().clamp(1_000, 100_000) as u32;
+    let i = r.1;
+    if r.0.len() < 96 { r.0.push(us) } else { r.0[i % 96] = us }
+    r.1 = i + 1;
+    let now = Instant::now();
+    if r.0.len() < 48 || r.2.is_some_and(|t| now.duration_since(t) < Duration::from_millis(1000)) { return; }
+    r.2 = Some(now);
+    let mut v = r.0.clone();
+    v.sort_unstable();
+    let p90 = u64::from(v[v.len() * 9 / 10]) * 1000;
+    let target = (p90 * 104 / 100).min(33_333_333);
+    let old = STEADY_NS.load(Ordering::Relaxed);
+    // Sube enseguida si el juego no llega; baja solo si sobra más de un 8 %.
+    if target > old || target * 108 / 100 < old {
+        STEADY_NS.store(target, Ordering::Relaxed);
+        tracing::info!(real_fps = format!("{:.1}", 1e9 / target as f64), "Antilag Ultra: fotogramas reales fijos para la frame gen");
     }
 }
 
