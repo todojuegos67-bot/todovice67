@@ -24,6 +24,9 @@ $ErrorActionPreference = 'Stop'
 # git escribe su progreso en stderr: con la salida redirigida, PowerShell 5.1 lo tomaria por error.
 function Invoke-Git { $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; & git @args 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE; $ErrorActionPreference = $old; $global:LASTEXITCODE = $code }
 trap { Write-Host "FSR 4 ERROR: $($_.Exception.Message)"; Write-Host $_.InvocationInfo.PositionMessage; break }
+# Los .bat de AMD no aguantan espacios en la ruta (p. ej. "E:\GTA VI"): el SDK se compila en
+# una carpeta sin espacios.
+if ($Work -match ' ') { $Work = Join-Path $env:LOCALAPPDATA 'TodoVice67\fsr4-sdk' }
 $commit = '01446e6a74888bf349652fcf2cbf5f642d30c2bf'
 $stamp = "todovice-fsr4-int8+mfg v2 $commit"
 $stampFile = Join-Path $Out 'TODOVICE-FSR4.txt'
@@ -159,7 +162,11 @@ if (-not (Test-Path -LiteralPath $vswhere)) { throw 'FSR 4: no se encuentra Visu
 $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
 if (-not $msbuild) { throw 'FSR 4: no se encuentra MSBuild de Visual Studio' }
 $sln = Join-Path $fx 'upscalers\dx12\amd_fidelityfx_upscaler_dx12_2022.sln'
-$env:CL = '/DFSR4_ENABLE_DOT4=1'
+# pix3.h (WinPixEventRuntime, de vcpkg) solo se incluye: las funciones se cargan en marcha. Un pix3.h vacio basta.
+$stub = Join-Path $Work 'stub'
+New-Item -ItemType Directory -Force -Path $stub | Out-Null
+Set-Content -LiteralPath (Join-Path $stub 'pix3.h') -Value '#pragma once'
+$env:CL = "/DFSR4_ENABLE_DOT4=1 /I$stub"
 & $msbuild $sln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:VcpkgEnableManifest=false
 $code = $LASTEXITCODE
 Remove-Item Env:CL
@@ -168,8 +175,11 @@ $dll = Join-Path $fx 'upscalers\dx12\x64\Release\amd_fidelityfx_upscaler_dx12.dl
 if (-not (Test-Path -LiteralPath $dll)) { throw "FSR 4: no aparece $dll" }
 
 $fgSln = Join-Path $fx 'framegeneration\dx12\amd_fidelityfx_framegeneration_dx12_2022.sln'
+$env:CL = "/I$stub"
 & $msbuild $fgSln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:VcpkgEnableManifest=false
-if ($LASTEXITCODE) { throw "Frame generation x4: MSBuild fallo ($LASTEXITCODE)" }
+$code = $LASTEXITCODE
+Remove-Item Env:CL
+if ($code) { throw "Frame generation x4: MSBuild fallo ($code)" }
 $fgDll = Join-Path $fx 'framegeneration\dx12\x64\Release\amd_fidelityfx_framegeneration_dx12.dll'
 if (-not (Test-Path -LiteralPath $fgDll)) { throw "Frame generation x4: no aparece $fgDll" }
 
