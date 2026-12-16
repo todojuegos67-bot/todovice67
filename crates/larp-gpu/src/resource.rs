@@ -1172,6 +1172,11 @@ pub(crate) struct HostTexture {
     pub(crate) tv_used: std::sync::atomic::AtomicU64,
     pub(crate) tv_frame: std::sync::atomic::AtomicU64,
     pub(crate) tv_read_first: std::sync::atomic::AtomicBool,
+    /// TodoVice medida de parpadeos (`crate::tv_parpadeo`): el fotograma de
+    /// su último primer uso, y cuántos fotogramas se escribió / leyó primero.
+    pub(crate) tv_pf_frame: std::sync::atomic::AtomicU64,
+    pub(crate) tv_pf_write: std::sync::atomic::AtomicU32,
+    pub(crate) tv_pf_read: std::sync::atomic::AtomicU32,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1927,6 +1932,9 @@ impl HostTexture {
             tv_used: std::sync::atomic::AtomicU64::new(crate::host::moment()),
             tv_frame: std::sync::atomic::AtomicU64::new(u64::MAX),
             tv_read_first: std::sync::atomic::AtomicBool::new(false),
+            tv_pf_frame: std::sync::atomic::AtomicU64::new(u64::MAX),
+            tv_pf_write: std::sync::atomic::AtomicU32::new(0),
+            tv_pf_read: std::sync::atomic::AtomicU32::new(0),
         }
     }
 

@@ -2749,6 +2749,10 @@ pub(crate) struct HostList {
     /// True when this host list is backed by a `D3D12_COMMAND_LIST_TYPE_COMPUTE`
     /// allocator (`LARP_ASYNC_COMPUTE=1`).
     pub(crate) compute: bool,
+    /// TodoVice medida de parpadeos (`crate::tv_parpadeo`): el programa del
+    /// primer y del último draw/dispatch grabado desde el último reset.
+    pub(crate) tv_first: std::sync::atomic::AtomicU32,
+    pub(crate) tv_last: std::sync::atomic::AtomicU32,
     /// Work for submission time, in recorded order.
     deferred: Mutex<Deferred>,
     /// Copies the list holds (`Deferred::copies_held`), each at the place
@@ -8277,6 +8281,8 @@ impl Host {
                 list,
                 list7,
                 compute: is_compute,
+                tv_first: std::sync::atomic::AtomicU32::new(0),
+                tv_last: std::sync::atomic::AtomicU32::new(0),
                 deferred: Mutex::default(),
                 held_lately: std::array::from_fn(|_| HeldSet::default()),
                 used_lately_copy: Default::default(),
@@ -12793,6 +12799,8 @@ impl HostList {
         let started = std::time::Instant::now();
         self.finish_pending_close();
         self.clear();
+        self.tv_first.store(0, Ordering::Relaxed);
+        self.tv_last.store(0, Ordering::Relaxed);
         self.open();
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::ResetNs, started.elapsed().as_nanos() as u64);
@@ -13113,6 +13121,7 @@ impl HostList {
         }
         // (By what the title asks: unordered access to a depth texture,
         // which its host copy's flags do not allow, writes its twin.)
+        crate::tv_parpadeo::texture_use(copy, wanted);
         crate::tv_vram_medida::texture_use(copy, write);
         let class = use_class(wanted);
         let (before, _new) = {
@@ -16048,6 +16057,7 @@ impl Meter {
         crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
         crate::hostmem::second();
         crate::tv_vram_medida::second();
+        crate::tv_parpadeo::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);
         crate::shadow::object_direct_line(frames);

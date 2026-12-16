@@ -879,6 +879,12 @@ fn of_composite(shaders: &[Arc<Shader>]) -> u8 {
     }
 }
 
+/// TodoVice medida de parpadeos: el nombre de programa de `this` (0: ninguno).
+#[inline]
+pub(crate) fn tv_id(this: This) -> u32 {
+    if this.is_null() { 0 } else { pipeline(this).tv_id }
+}
+
 /// [`of_composite`] of the title's pipeline `this`.
 pub(crate) fn composite(this: This) -> u8 {
     if this.is_null() { 0 } else { pipeline(this).composite }
@@ -947,6 +953,9 @@ struct Pipeline {
     /// The title's final composite ([`of_composite`]): 2 `PS_LateComposite`,
     /// 1 `PS_Composite`, 0 another.
     composite: u8,
+    /// TodoVice medida de parpadeos (`crate::tv_parpadeo::intern`): su
+    /// programa de píxeles (o el primero) por su nombre; 0 sin nombre.
+    tv_id: u32,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -1151,6 +1160,10 @@ fn hand_out(
     let host = make::Pending::new(shaders.clone(), graphics);
     let builder = of_builder(&shaders);
     let composite = of_composite(&shaders);
+    let tv_id = {
+        let main = shaders.iter().find(|s| s.stage == "pixel").or_else(|| shaders.first());
+        crate::tv_parpadeo::intern(main.and_then(|s| crate::cullfirst::program_name(&s.container)))
+    };
     // The structure builder's are never made; every other is queued for
     // the workers now, and listed for the next start.
     let host = if builder || shaders.is_empty() {
@@ -1170,6 +1183,7 @@ fn hand_out(
         quad,
         builder,
         composite,
+        tv_id,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });

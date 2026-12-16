@@ -336,6 +336,7 @@ fn masks_the_observed_word_only() {
         comparison: 3,
         reference: 1,
         mask: Some(0xffff),
+        tv_at: 0,
     };
     assert!(wait.met());
     assert!(wait.holds_for(word));

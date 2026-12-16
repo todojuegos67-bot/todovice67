@@ -35,6 +35,7 @@ mod sparse;
 pub mod cardmem;
 mod hostmem;
 mod tv_vram_medida;
+mod tv_parpadeo;
 mod poolheap;
 mod ownedslab;
 pub mod heapfeed;

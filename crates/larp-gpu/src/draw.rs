@@ -771,6 +771,11 @@ pub(crate) struct State {
     /// (`promoted_srvs`, `promoted_table_srvs`, `promoted_bundle`, `promoted_cbvs`),
     /// invalidated in O(1) on any epoch, write, texture-readiness, heap, or reset change.
     promoted_stage_cache: PromotedStageCache,
+    /// TodoVice medida de parpadeos (`crate::tv_parpadeo`): la profundidad
+    /// del pase de solo profundidad en curso en esta lista (0: ninguno), y
+    /// el motivo del último fallo de preparación (`Skip` como u8).
+    tv_depth: std::sync::atomic::AtomicUsize,
+    tv_why: u8,
 }
 
 /// Free-threaded D3D12 `IUnknown` hold buffered on `State` until list close/cut.
@@ -4330,6 +4335,8 @@ impl State {
             bundle_slots,
             bundle_scratch,
             promoted_stage_cache,
+            tv_depth,
+            tv_why,
         } = self;
         for &(heap, first, n) in dynamic.iter() {
             crate::descriptor::release_dynamic(heap, first, n);
@@ -4433,6 +4440,43 @@ impl State {
         *bundle_slots = SingleSlots::default();
         bundle_scratch.clear();
         promoted_stage_cache.invalidate();
+        *tv_depth.get_mut() = 0;
+        *tv_why = 0;
+    }
+
+    /// TodoVice medida de parpadeos: un draw (`draw`) o dispatch grabado en
+    /// `list`; cuenta un pase nuevo de solo profundidad.
+    #[inline]
+    fn tv_recorded(&self, list: &HostList, draw: bool) {
+        crate::tv_parpadeo::recorded(list, crate::pipeline::tv_id(self.pipeline as This));
+        if draw {
+            let depth_only = self.targets.is_empty() && self.depth != 0;
+            let at = if depth_only { self.depth } else { 0 };
+            if self.tv_depth.load(Ordering::Relaxed) != at {
+                self.tv_depth.store(at, Ordering::Relaxed);
+                if depth_only {
+                    crate::tv_parpadeo::shadow_pass();
+                }
+            }
+        }
+    }
+
+    /// TodoVice medida de parpadeos: un draw o dispatch no ejecutado.
+    #[inline]
+    pub(crate) fn tv_skipped(&self, why: crate::tv_parpadeo::Skip) {
+        crate::tv_parpadeo::skipped(why, crate::pipeline::tv_id(self.pipeline as This));
+    }
+
+    /// El motivo guardado por [`State::prepare_with`] (sin pipeline si no
+    /// llegó a prepararse).
+    fn tv_why(&self) -> crate::tv_parpadeo::Skip {
+        use crate::tv_parpadeo::Skip;
+        match self.tv_why {
+            3 => Skip::Bind,
+            4 => Skip::Geometry,
+            5 => Skip::Unsupported,
+            _ => Skip::NoPipeline,
+        }
     }
 
     /// Flushes buffered COM holds into `list`'s deferred holds under one lock
@@ -5242,6 +5286,7 @@ impl State {
     /// Brings the host list up to date for a non-indexed draw or mesh dispatch,
     /// returning the resolved pipeline's rectangle mode to avoid a second lookup.
     fn prepare_for(&mut self, list: &HostList, mesh: bool) -> Option<crate::pipeline::host::RectMode> {
+        self.tv_why = 0;
         let p = Self::direct_pipeline(self.pipeline as This, mesh)?;
         self.prepare_with(
             list,
@@ -5267,14 +5312,17 @@ impl State {
             once!("rectangle pipeline: drawn with another topology");
         }
         let p = self.quad_pipeline(p);
+        self.tv_why = 0;
         if !self.bind(list, p, false) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Bind);
+            self.tv_why = 3;
             return false;
         }
         if !self.input_buffers(list, p.slots, indexed) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Geometry);
+            self.tv_why = 4;
             return false;
         }
         self.targets_used(list);
@@ -6738,6 +6786,7 @@ impl State {
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, threads: bool) {
         self.rect_indirect_cache = None;
         if crate::pipeline::is_skipped(self.pipeline as This) {
+            self.tv_skipped(crate::tv_parpadeo::Skip::Listed);
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_drop(self.pipeline as This);
@@ -6746,6 +6795,7 @@ impl State {
         // The console's structure builder never runs (`crate::bvh`): reached only with its
         // calls not hooked.
         if crate::pipeline::is_builder(self.pipeline as This) {
+            self.tv_skipped(crate::tv_parpadeo::Skip::Builder);
             DROPPED.fetch_add(1, Ordering::Relaxed);
             once!("ray-tracing structure builder: a stage of the console's is dispatched (its calls are not hooked), not run");
             #[cfg(feature = "diagnostics")]
@@ -6760,6 +6810,7 @@ impl State {
                 pipeline = format_args!("{:#x}", self.pipeline),
                 "dispatch: dropped, no host pipeline"
             );
+            self.tv_skipped(crate::tv_parpadeo::Skip::NoPipeline);
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             {
@@ -6771,11 +6822,13 @@ impl State {
         };
         if !p.compute {
             once!("dispatch: dropped, with a graphics pipeline");
+            self.tv_skipped(crate::tv_parpadeo::Skip::Unsupported);
             return;
         }
         if !self.bind(list, p, true) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Bind);
+            self.tv_skipped(crate::tv_parpadeo::Skip::Bind);
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
@@ -6830,6 +6883,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         inc_dispatched();
+        self.tv_recorded(list, false);
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -7615,6 +7669,7 @@ impl State {
     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
         self.rect_indirect_cache = None;
         if self.masked_out() {
+            self.tv_skipped(crate::tv_parpadeo::Skip::Masked);
             return;
         }
         // More than 65,535 groups in a dimension is undefined on the host
@@ -7651,9 +7706,11 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
+            self.tv_recorded(list, true);
         }
         self.queried(list, ran);
         if !ran {
+            self.tv_skipped(self.tv_why());
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
@@ -10517,6 +10574,7 @@ impl State {
         first_instance: u32,
     ) {
         if self.masked_out() {
+            self.tv_skipped(crate::tv_parpadeo::Skip::Masked);
             return;
         }
         #[cfg(feature = "diagnostics")]
@@ -10573,10 +10631,12 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
+            self.tv_recorded(list, true);
             self.composite_drawn(list);
         }
         self.queried(list, ran);
         if !ran {
+            self.tv_skipped(if ready { crate::tv_parpadeo::Skip::Geometry } else { self.tv_why() });
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
@@ -10715,16 +10775,19 @@ impl State {
         first_instance: u32,
     ) {
         if self.masked_out() {
+            self.tv_skipped(crate::tv_parpadeo::Skip::Masked);
             return;
         }
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
+        self.tv_why = 0;
         let draw = resolve_indexed(self.topology, || {
             Self::direct_pipeline(self.pipeline as This, false).map(|p| (p, p.rects))
         });
         let prepared = match draw {
             IndexedDraw::Unavailable => None,
             IndexedDraw::Unsupported => {
+                self.tv_why = 5;
                 #[cfg(feature = "diagnostics")]
                 my_counter_shard().failed(PrepPath::Direct, PrepFailure::Setup);
                 once!("rectangles: indexed ones not drawn");
@@ -10734,7 +10797,11 @@ impl State {
             // just made by direct_pipeline. Do not draw the whole rectangle
             // if the mask suppresses it and the quad variant is still cold.
             IndexedDraw::Ready { pipeline, .. }
-                if self.quad_mask.is_some() && self.masked_out_with(pipeline) => return,
+                if self.quad_mask.is_some() && self.masked_out_with(pipeline) =>
+            {
+                self.tv_skipped(crate::tv_parpadeo::Skip::Masked);
+                return;
+            }
             IndexedDraw::Ready { pipeline, expand_rects } => self
                 .prepare_with(
                     list,
@@ -10780,11 +10847,13 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
+            self.tv_recorded(list, true);
             self.composite_drawn(list);
         }
         let ran = prepared.is_some();
         self.queried(list, ran);
         if !ran {
+            self.tv_skipped(self.tv_why());
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
@@ -10820,6 +10889,7 @@ impl State {
         const MESH: u32 = 10;
         // (done: nothing of it exists)
         if kind != DISPATCH && self.masked_out() {
+            self.tv_skipped(crate::tv_parpadeo::Skip::Masked);
             return true;
         }
         #[cfg(feature = "diagnostics")]
@@ -11118,6 +11188,7 @@ impl State {
         } else {
             inc_drawn();
         }
+        self.tv_recorded(list, kind != DISPATCH);
         true
     }
 }

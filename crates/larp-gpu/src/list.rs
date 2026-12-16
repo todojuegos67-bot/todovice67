@@ -2678,6 +2678,9 @@ fn execute_indirect_with(
         }
         let mut step = |list: &crate::host::HostList, s: &mut crate::draw::State| {
             ran = records.take().is_some_and(|r| s.execute_indirect(list, spec, r));
+            if !ran {
+                s.tv_skipped(crate::tv_parpadeo::Skip::Indirect);
+            }
             if kind != DISPATCH {
                 s.queried(list, ran);
             }
@@ -2799,9 +2802,17 @@ pub(crate) struct ValueWait {
     comparison: u32,
     reference: u64,
     mask: Option<u32>,
+    /// TodoVice medida de parpadeos: cuándo se grabó (`crate::host::now_ms`).
+    tv_at: u64,
 }
 
 impl ValueWait {
+    /// TodoVice medida de parpadeos: dirección, comparación, valor esperado
+    /// (con su máscara, si la hay) y ms desde que se grabó.
+    pub(crate) fn tv_parts(&self) -> (u64, u32, u64, Option<u32>, u64) {
+        (self.address, self.comparison, self.reference, self.mask, crate::host::now_ms().saturating_sub(self.tv_at))
+    }
+
     /// Whether the memory holds what is waited for now.
     /// shortcut: the comparison codes are taken to be the comparison
     /// functions' (1 never .. 8 always, value against reference); one not
@@ -2882,6 +2893,7 @@ fn wait_for(this: This, address: u64, comparison: u32, reference: u64, mask: Opt
         comparison,
         reference,
         mask,
+        tv_at: crate::host::now_ms(),
     };
     static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {

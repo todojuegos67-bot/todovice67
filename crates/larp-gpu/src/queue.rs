@@ -496,7 +496,7 @@ fn drain_held(all: bool) {
         at_value = false;
         let queues = lock(&WAITING).clone();
         let mut moved = false;
-        for q in queues {
+        for &q in &queues {
             // SAFETY: a live queue: one is freed and taken off the list
             // only with `RELEASING` held, which this pass holds
             // ([`release`]).
@@ -534,6 +534,50 @@ fn drain_held(all: bool) {
                         // Passed at a present without being met: what the
                         // queue stood at.
                         if all && met.is_none() {
+                            crate::tv_parpadeo::unmet(|| {
+                                let (address, comparison, reference, mask, ms) = wait.tv_parts();
+                                // Quien la consume: la primera lista del
+                                // trozo que va detrás.
+                                let consumer = held
+                                    .iter()
+                                    .find_map(|h| match h {
+                                        Held::Run(lists, order, _) => order
+                                            .first()
+                                            .and_then(|&i| lists.get(i))
+                                            .map(|l| crate::tv_parpadeo::list_names(l.host())),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_else(|| "-".to_owned());
+                                // El productor probable: lo pendiente en las
+                                // otras colas (sin esperar su cerrojo) y lo
+                                // último que enviaron.
+                                let mut pending = String::new();
+                                for &other in &queues {
+                                    if other == q {
+                                        continue;
+                                    }
+                                    // SAFETY: vivas mientras este pase tiene
+                                    // `RELEASING` (como arriba).
+                                    let other_held = unsafe { &(*(other as *const Queue)).held };
+                                    let Ok(other_held) = other_held.try_lock() else { continue };
+                                    let first = other_held.iter().find_map(|h| match h {
+                                        Held::Run(lists, order, _) => order
+                                            .first()
+                                            .and_then(|&i| lists.get(i))
+                                            .map(|l| crate::tv_parpadeo::list_names(l.host())),
+                                        _ => None,
+                                    });
+                                    if let Some(first) = first {
+                                        pending.push_str(&format!("{other:#x}:{first};"));
+                                    }
+                                }
+                                format!(
+                                    "cola {q:#x} espera [{address:#x}] cmp{comparison} {reference:#x} mask {mask:?} leido {:?} {ms}ms; consume {consumer}; \
+                                     pendiente otras {pending}; ultimo enviado otras {}",
+                                    wait.now(),
+                                    crate::tv_parpadeo::sent_by_others(q)
+                                )
+                            });
                             static SEEN: AtomicU64 = AtomicU64::new(0);
                             if SEEN.fetch_add(1, Ordering::Relaxed) < 16 {
                                 tracing::warn!(
@@ -545,6 +589,9 @@ fn drain_held(all: bool) {
                         }
                     }
                     Held::Run(lists, order, after) => {
+                        if let Some(l) = order.last().and_then(|&i| lists.get(i)) {
+                            crate::tv_parpadeo::submitted(q, l.host().tv_last.load(Ordering::Relaxed));
+                        }
                         // Diagnostics: the fed heap's check names the
                         // lists a released part (`crate::heapfeed::Released`).
                         #[cfg(feature = "diagnostics")]
@@ -1145,6 +1192,7 @@ extern "system" fn present(
     // still held a submission at a present" (once).
     release_held(true, Releaser::Present);
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    crate::tv_parpadeo::frame_end();
     let total_draws = crate::draw::drawn();
     if frame.is_power_of_two() {
         let (draws, dispatches) = crate::list::take_counts();
