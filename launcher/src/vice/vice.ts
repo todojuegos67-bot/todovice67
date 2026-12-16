@@ -55,7 +55,7 @@ const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
   'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
-  'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Ultra (PC)': 'Ultra (PC)', 'Perfil base': 'Base profile',
+  'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Ultra (PC)': 'Ultra (PC)', 'Perfil base': 'Base profile', 'Calidad PC': 'PC quality',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
   'Alto': 'High', 'Ultra': 'Ultra', 'Predeterminado': 'Default', 'Límite de FPS': 'FPS limit', 'Sin límite': 'Unlimited', 'Sí': 'Yes', 'No': 'No',
   'Cerrar (F1 / Esc)': 'Close (F1 / Esc)', 'Se aplica al momento': 'Applies at once', 'Al reiniciar el juego': 'On next game start',
@@ -306,6 +306,24 @@ function presetActual(): string {
   return 'pc'
 }
 const esPc = () => presetActual() === 'pc'
+// Solo en el perfil PC: un nivel para todo (Ultra, Alto, Medio, Bajo); luego cada grupo se puede afinar.
+function nivelPc(): string {
+  const ns = gruposGraf.map(nivelDeGrupo)
+  return niveles.find(n => ns.every(x => x === n)) ?? 'mixto'
+}
+function filaCalidadPc(): string {
+  if (!esPc()) return ''
+  const ops: [string, string][] = niveles.slice().reverse().map(n => [n, ingles ? n[0].toUpperCase() + n.slice(1) : texto(n)])
+  const v = nivelPc()
+  const lista = v === 'mixto' ? [['mixto', ingles ? 'Custom' : 'Personalizado'] as [string, string], ...ops] : ops
+  return `<label class="tv-fila tv-preset"><span>${trad('Calidad PC')}</span><select id="tv-calidad-pc">${opcionesSelect(v, lista)}</select></label>`
+}
+function aplicarCalidadPc(n: string): void {
+  if (!niveles.includes(n as Nivel)) return
+  const cambios: Values = {}
+  for (const g of gruposGraf) Object.assign(cambios, cambiosDeGrupo(g, n as Nivel))
+  void guardarAjustes(cambios).then(() => pintar()).catch(e => aviso(String(e), true))
+}
 
 function pintarF1(): void {
   const app = document.getElementById('app')!
@@ -315,7 +333,7 @@ function pintarF1(): void {
   <aside class="tv-cajon tv-f1">
     <div class="tv-cajon-cab"><b>TodoVice 67 · ${trad('Opciones')}</b><button id="tv-f1-cerrar" aria-label="${trad('Cerrar (F1 / Esc)')}">✕</button></div>
     <label class="tv-fila tv-preset"><span>${trad('Perfil base')}</span>
-      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, trad(p.nombre)] as [string, string])])}</select></label>
+      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, trad(p.nombre)] as [string, string])])}</select></label>${filaCalidadPc()}
     <nav class="tv-pestanas">${tabs.map(([id, n]) => `<button data-pestana="${id}" class="${s.pestana === id ? 'activa' : ''}">${n}</button>`).join('')}</nav>
     <div class="tv-cajon-cuerpo">
       ${gruposF1.filter(g => g.pestana === s.pestana).map(g => `<details class="tv-grupo" open><summary>${esc(trad(g.titulo))}</summary>${g.filas.map(filaHtml).join('')}</details>`).join('')}
@@ -329,6 +347,7 @@ function pintarF1(): void {
   $('tv-f1-cerrar')!.onclick = cerrar
   document.querySelector<HTMLElement>('.tv-f1-velo')!.onclick = cerrar
   $<HTMLSelectElement>('tv-preset')!.onchange = e => aplicarPreset((e.target as HTMLSelectElement).value)
+  { const c = $<HTMLSelectElement>('tv-calidad-pc'); if (c) c.onchange = () => aplicarCalidadPc(c.value) }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-pestana]')) b.onclick = () => { s.pestana = b.dataset.pestana as Pestana; pintarF1() }
   $('tv-f1-salir')!.onclick = salirDelJuego
   conectarFilas()
@@ -348,7 +367,7 @@ function salirDelJuego(): void {
 
 // ---- Mando en F1: cruceta/stick para moverse y cambiar valores, LB/RB y LT/RT para las pestañas, A aceptar, B cerrar.
 function enfocables(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>('#tv-preset, .tv-cajon-cuerpo select, .tv-cajon-cuerpo input[type=range], #tv-f1-salir')]
+  return [...document.querySelectorAll<HTMLElement>('#tv-preset, #tv-calidad-pc, .tv-cajon-cuerpo select, .tv-cajon-cuerpo input[type=range], #tv-f1-salir')]
 }
 function marcarFoco(): void {
   const lista = enfocables()
@@ -426,7 +445,7 @@ function pintar(): void {
     <div class="tv-jugar-caja"><button class="tv-jugar" id="tv-jugar" ${enMarcha ? 'disabled' : ''}>${enMarcha ? (s.proceso?.kind === 'shaders' ? 'PREPARANDO…' : 'EN JUEGO') : 'JUGAR'}</button></div>
     ${enMarcha ? '<button class="tv-parar" id="tv-parar">Detener</button>' : ''}
     <label class="tv-fila tv-preset"><span>Perfil base</span>
-      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string])])}</select></label>
+      <select id="tv-preset">${opcionesSelect(presetActual(), [...presets.map(p => [p.id, p.nombre] as [string, string])])}</select></label>${filaCalidadPc()}
     <button class="tv-desplegar" id="tv-opciones" aria-expanded="false">Opciones <span>▾</span></button>
     <div class="tv-shaders" id="tv-shaders" hidden>
       <canvas class="tv-reloj" id="tv-reloj"></canvas>
@@ -723,6 +742,7 @@ function conectar(): void {
   $('tv-jugar')!.onclick = () => void arrancar('play')
   const parar = $('tv-parar'); if (parar) parar.onclick = () => { s.jugarTrasShaders = false; void invoke('stop_process') }
   $<HTMLSelectElement>('tv-preset')!.onchange = e => aplicarPreset((e.target as HTMLSelectElement).value)
+  { const c = $<HTMLSelectElement>('tv-calidad-pc'); if (c) c.onchange = () => aplicarCalidadPc(c.value) }
   const cajon = $('tv-cajon')!, boton = $('tv-opciones')!
   boton.onclick = () => { cajon.hidden = !cajon.hidden; boton.setAttribute('aria-expanded', String(!cajon.hidden)) }
   $('tv-cajon-cerrar')!.onclick = () => { cajon.hidden = true; boton.setAttribute('aria-expanded', 'false') }

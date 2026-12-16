@@ -30,7 +30,7 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 /// Frames listed per report.
-pub(crate) const MAX_FRAMES: usize = 40;
+pub(crate) const MAX_FRAMES: usize = 96;
 
 /// The file crash reports are appended to, besides being printed.
 static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
