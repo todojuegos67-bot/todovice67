@@ -249,7 +249,7 @@ fn antilag(clock: &mut FrameClock) {
     let base = Duration::from_nanos(BASE_NS.load(Ordering::Relaxed));
     // Con frame gen, además, fotogramas reales a un ritmo que el juego aguante siempre
     // (percentil 90 de los últimos ~2 s + 4 %): la mitad generada cae siempre en el centro.
-    let steady = if each > 1 { Duration::from_nanos(STEADY_NS.load(Ordering::Relaxed)) } else { Duration::ZERO };
+    let steady = if each > 1 && std::env::var("LARP_TV_FG_FIJO").is_ok_and(|v| v == "1") { Duration::from_nanos(STEADY_NS.load(Ordering::Relaxed)) } else { Duration::ZERO };
     let eff = base.max(want).max(steady);
     let now = clock.timer.as_ref().map(|t| t.interval);
     if now.is_none_or(|i| (i.as_nanos() as i128 - eff.as_nanos() as i128).abs() * 50 > eff.as_nanos() as i128) {
