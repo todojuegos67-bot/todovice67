@@ -184,7 +184,13 @@ pub fn forward(app: &AppHandle, play: bool, same_installation: bool) {
             let _ = w.show();
             let _ = w.unminimize();
             let _ = w.set_focus();
+            return;
         }
+        // Sin ventana (cerrada al salir del juego): se abre de nuevo aunque el estado
+        // interno se haya quedado en "abriendo" u "oculto" — antes respondía Busy y no salía nada.
+        app.state::<Launcher>().session.lock().unwrap().phase = Phase::Opening;
+        act(app, Action::Open);
+        return;
     }
     if play && !same_installation {
         act(app, Action::WrongInstallation);
