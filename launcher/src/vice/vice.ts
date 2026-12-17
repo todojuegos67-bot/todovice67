@@ -74,7 +74,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
   { id: 'basico', titulo: 'Calidad gráfica', pestana: 'graficos', filas: [
     ...gruposGraficos(), A('motion_blur', 'Desenfoque de movimiento'),
     L('anisotropy', 'Filtrado de texturas (al arrancar)', [['0', 'Como el juego'], ['4', 'Anisotrópico x4'], ['8', 'Anisotrópico x8'], ['16', 'Anisotrópico x16']]),
-    L('mipBias', 'Texturas extra nítidas (al arrancar)', [['', 'No'], ['-0.5', 'Nítidas'], ['-1', 'Extra nítidas']]),
+    L('mipBias', 'Nitidez de texturas (al arrancar)', [['', 'Auto con reescalador (recomendada)'], ['101', 'Máxima con reescalador (NVIDIA)'], ['-0.5', 'Fija: nítidas'], ['-1', 'Fija: extra nítidas'], ['0', 'No (como el juego)']]),
   ] },
   // Ajustes sueltos que complementan a los grupos: solo en el perfil PC (en Xbox, bloqueados).
   { id: 'detalle', pestana: 'graficos', titulo: 'Ajustes PC (detalle)', filas: [

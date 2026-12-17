@@ -375,8 +375,13 @@ pub(super) fn build(
             child.env("LARP_MODS_DIR", dir);
         }
     }
-    if let Some(bias) = launch.mip_bias {
-        child.env("LARP_MIP_BIAS", bias.to_string());
+    // TodoVice 67: sin elegir nada, nitidez automática con reescalador (log2(render/salida), fórmula
+    // de AMD/Intel): sin ella las texturas se ven borrosas con DLSS/FSR/XeSS. 101 = la de NVIDIA (−1 más).
+    match launch.mip_bias {
+        None => { child.env("LARP_MIP_BIAS", "auto-soft"); }
+        Some(b) if b >= 100.5 => { child.env("LARP_MIP_BIAS", "auto"); }
+        Some(b) if b >= 99.5 => { child.env("LARP_MIP_BIAS", "auto-soft"); }
+        Some(b) => { child.env("LARP_MIP_BIAS", b.to_string()); }
     }
     if launch.anisotropy >= 2 {
         child.env("LARP_ANISO", launch.anisotropy.min(16).to_string());
