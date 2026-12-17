@@ -620,13 +620,23 @@ unsafe impl Send for AmdSwapChain {}
 static AMD_SWAP_CHAIN: Mutex<Option<AmdSwapChain>> = Mutex::new(None);
 static AMD_ON: AtomicBool = AtomicBool::new(false);
 
-/// Whether AMD's swap chain is made: never since 17/12 (FSR FG goes
-/// through VODKA 0.7.7's path, `crate::dlssfg`).
+/// TV_FG_DS: whether AMD's frame generation swap chain is made, as in the
+/// Demon's Souls port (`src/local/frame-gen.cpp` `CreateSwapchain`: FFX's
+/// swap chain presents and paces FSR's frame generation). On when FSR
+/// frame generation is chosen at the start; `LARP_TV_FG_DS=0` (or the old
+/// `LARP_TV_FSR_SWAPCHAIN=0`) keeps VODKA 0.7.7's path.
 pub(crate) fn swap_chain_asked() -> bool {
-    // 17/12 (decisión): FSR FG va exactamente por el camino de VODKA 0.7.7
-    // (`crate::dlssfg`), que no sabe presentar en el swap chain de AMD: este
-    // camino queda apagado (compilado, sin uso).
-    false
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let env = *ASKED.get_or_init(|| {
+        ["LARP_TV_FG_DS", "LARP_TV_FSR_SWAPCHAIN"].iter().find_map(|name| {
+            std::env::var(name).ok().and_then(|v| match v.trim().to_ascii_lowercase().as_str() {
+                "0" | "off" | "false" => Some(false),
+                "1" | "on" | "true" => Some(true),
+                _ => None,
+            })
+        })
+    });
+    env.unwrap_or_else(crate::dlssfg::fsr_chosen)
 }
 
 /// Whether the swap chain the title presents on is AMD's.
@@ -695,7 +705,9 @@ pub(crate) fn swap_chain(
         unsafe { (api.destroy)(&mut context, std::ptr::null()) };
         return None;
     };
-    let tuned = tune_pacing(context);
+    // TV_FG_DS: Demon's Souls leaves AMD's pacing as it comes (no
+    // FRAMEPACINGTUNING); ours only with LARP_TV_FSR_PACING_TUNE=1.
+    let tuned = std::env::var("LARP_TV_FSR_PACING_TUNE").is_ok_and(|v| v.trim() == "1") && tune_pacing(context);
     *previous = Some(AmdSwapChain { context, swap_chain: made.as_raw() as usize });
     AMD_ON.store(true, Relaxed);
     tracing::info!(
@@ -706,7 +718,7 @@ pub(crate) fn swap_chain(
         refresh_hz = refresh_hz(),
         pacing_tuning = tuned,
         "FSR FG: AMD swapchain on (FidelityFX frame interpolation swap chain presents and paces FSR frame \
-         generation; our pacer is bypassed for FSR; on by default with FSR, LARP_TV_FSR_SWAPCHAIN=0 off)"
+         generation; our pacer is bypassed for FSR; TV_FG_DS: on by default with FSR, LARP_TV_FG_DS=0 off)"
     );
     Some(made)
 }
