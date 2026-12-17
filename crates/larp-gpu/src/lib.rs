@@ -69,7 +69,7 @@ pub mod ffx;
 pub mod fsr;
 pub mod xess;
 pub mod xefg;
-#[allow(dead_code)] // TodoVice 67: el swap chain de AMD y la capa de HUD, apagados.
+#[allow(dead_code)] // TodoVice 67: partes del swap chain de AMD sin uso (TV_FG_DS usa el resto).
 mod fsrfg;
 #[allow(dead_code)]
 mod hudlayer;

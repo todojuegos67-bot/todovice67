@@ -565,9 +565,14 @@ pub(crate) fn al_presentar() -> Option<Arc<crate::resource::HostTexture>> {
 /// se desvían. Con generación de fotogramas (FSR por nuestro ritmo, la
 /// cadena de AMD o DLSS-G); no con XeFG ni HDR (los planos convierten la
 /// interfaz SDR a PQ).
-pub(crate) fn armar(_amd_swap_chain: bool) {
-    // 17/12: también en la cadena de AMD (la capa se registra con AMD, `crate::dlssfg`).
-    let on = on()
+pub(crate) fn armar(amd_swap_chain: bool) {
+    // TV_FG_DS: en la cadena de AMD la capa es el "lienzo de interfaz" de
+    // Demon's Souls (el juego queda sin HUD = imagen sin HUD para AMD; la capa
+    // se dibuja encima en el búfer). Encendida ahí aunque LARP_TV_UICAPA no
+    // esté a 1; =0 la apaga también ahí. Fuera de la cadena de AMD, como antes.
+    static NO_APAGADA: OnceLock<bool> = OnceLock::new();
+    let no_apagada = *NO_APAGADA.get_or_init(|| std::env::var("LARP_TV_UICAPA").map_or(true, |v| v.trim() != "0"));
+    let on = (on() || (amd_swap_chain && no_apagada))
         && crate::dlssfg::generated_each() > 0
         && !crate::xefg::presents()
         && !crate::hdr::hdr_active();

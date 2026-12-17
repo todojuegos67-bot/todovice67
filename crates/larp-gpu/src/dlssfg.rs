@@ -1827,6 +1827,197 @@ fn make_feature(made: Made) -> Option<Feature> {
     Some(Feature { context, made_for: made })
 }
 
+/// TV_FG_DS: the HUD-less images given to AMD's swap chain, two in turn
+/// (AMD's interpolation at one Present may still read the last one while
+/// the next is copied), in [`DS_HUD_REST`] between the lists that use them;
+/// and the size and format they were made for.
+struct DsHud {
+    images: [ID3D12Resource; 2],
+    made_for: ([u32; 2], DXGI_FORMAT),
+    index: usize,
+}
+
+static DS_HUD: Mutex<Option<DsHud>> = Mutex::new(None);
+
+/// The state the HUD-less images rest in: the one they are declared to
+/// AMD's runtime in (`ffx::STATE_COMPUTE_READ`).
+const DS_HUD_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+
+/// Frames given to AMD's swap chain the Demon's Souls way, and frames of it
+/// presented without generation for a missing piece.
+static DS_GIVEN: AtomicU64 = AtomicU64::new(0);
+static DS_REFUSED: AtomicU64 = AtomicU64::new(0);
+
+/// TV_FG_DS (Demon's Souls port, `src/local/frame-gen.cpp`: `CreateSwapchain`,
+/// `RecordHudless`, the per-frame `ffxConfigureDescFrameGeneration` and
+/// `ffxDispatchDescFrameGenerationPrepare`): a frame of the title's given to
+/// AMD's frame generation swap chain, which generates the frame before it
+/// inside the title's Present, and presents and paces both on its own
+/// thread. Nothing of ours is shown and our pacer is not used; the caller
+/// presents the picture as always (the title's picture copied into the
+/// back buffer and the planes, the HUD layer among them, drawn over it).
+///
+/// The HUD as in Demon's Souls: AMD gets a HUD-less image that is the back
+/// buffer pixel for pixel except where the HUD is (there DS paints the scene
+/// around it; here the HUD layer `crate::tv_uicapa` already kept it off the
+/// title's picture, so the picture itself is that image). AMD interpolates
+/// the HUD-less images and takes the pixels where the back buffer differs
+/// (the HUD) from the real frame: the HUD is never moved with the scene.
+#[allow(clippy::too_many_arguments)]
+fn ds_frame(
+    p: &mut Presenting,
+    host: &Host,
+    shown: &crate::resource::HostTexture,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    wanted: Made,
+    inputs: &Inputs,
+    view: &View,
+    step: Duration,
+) -> bool {
+    let refuse = |p: &mut Presenting, why: &str| {
+        DS_REFUSED.fetch_add(1, Relaxed);
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!("TV_FG_DS: a frame presented without generation ({why}; said once, counted)");
+        }
+        if let Some(feature) = p.feature.as_ref() {
+            feature.context.pause_swap_chain();
+        }
+        p.anew = true;
+        p.earlier = None;
+        false
+    };
+    // AMD's HUD-less image has the back buffer's format: the title's
+    // picture is copied into the back buffer as it is (CopyResource), so
+    // its format must be that one.
+    // SAFETY: a live resource.
+    let shown_format = unsafe { shown.texture.GetDesc() }.Format;
+    if shown_format != format {
+        return refuse(p, "the title's picture is not of the swap chain's format");
+    }
+    if !crate::tv_uicapa::armed() {
+        // Without the HUD layer the title's picture carries its HUD:
+        // AMD would interpolate it with the scene. As DS without its
+        // interface canvas (`KYTY_FSR_HUD=0`): generated all the same.
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!("TV_FG_DS: HUD layer (TV_UICAPA) not armed: the HUD-less image carries the HUD (said once)");
+        }
+    }
+    let mut hud = held(&DS_HUD);
+    if hud.as_ref().is_none_or(|h| h.made_for != (size, format)) {
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(size[0]),
+            Height: size[1],
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let (Some(a), Some(b)) = (texture(&desc, DS_HUD_REST), texture(&desc, DS_HUD_REST)) else {
+            drop(hud);
+            return refuse(p, "no HUD-less images");
+        };
+        if let Some(old) = hud.replace(DsHud { images: [a, b], made_for: (size, format), index: 0 }) {
+            p.retire(Box::new(old.images));
+        }
+    }
+    let Some(h) = hud.as_mut() else { return refuse(p, "no HUD-less images") };
+    h.index ^= 1;
+    let image = h.images[h.index].clone();
+    drop(hud);
+    let reset = p.anew || inputs.reset || p.earlier.is_none();
+    let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
+    if feature.is_none()
+        && let Some(old) = p.feature.as_ref()
+    {
+        // A context made again: the old one off AMD's swap chain first.
+        old.context.unlink_swap_chain();
+    }
+    let mut made = None;
+    let mut failure: Option<String> = None;
+    let swap_chain = p.swap_chain.as_raw();
+    let frame_ms = step.as_secs_f32() * 1000.0;
+    let ran = p.run(host, |list| {
+        if feature.is_none() {
+            made = Some(make_feature(wanted).map(Arc::new));
+            feature = made.clone().flatten();
+        }
+        // SAFETY: an open list of ours; the title's picture read where its
+        // layout holds a copy's read or bracketed to where one does; our
+        // image left in its state of rest.
+        unsafe {
+            let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            crate::barriers::record_textures(list, &read);
+            list.ResourceBarrier(&[transition(&image, DS_HUD_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.CopyResource(&image, &shown.texture);
+            list.ResourceBarrier(&[transition(&image, D3D12_RESOURCE_STATE_COPY_DEST, DS_HUD_REST)]);
+            crate::barriers::record_textures(list, &unread);
+        }
+        let Some(feature) = &feature else { return };
+        let [right, up, forward, position] = view.axes();
+        let frame = crate::fsrfg::Frame {
+            swap_chain,
+            depth: &inputs.copies.depth,
+            vectors: &inputs.copies.vectors,
+            picture: &image,
+            hudless: Some(&image),
+            outputs: &[],
+            size,
+            format,
+            render: inputs.render,
+            jitter: inputs.jitter,
+            vectors_scale: inputs.vectors_scale,
+            planes: inputs.planes,
+            fov: inputs.fov,
+            frame_ms,
+            reset,
+            position,
+            up,
+            right,
+            forward,
+        };
+        failure = feature.context.prepare_for_swap_chain(list, &frame).err();
+    });
+    p.retire(Box::new((image, inputs.copies.clone(), feature.clone())));
+    if shown.rest().is_some() {
+        p.retire(Box::new(shown.texture.clone()));
+    }
+    match made {
+        Some(Some(new)) => {
+            if let Some(old) = p.feature.replace(new) {
+                p.retire(Box::new(old));
+            }
+        }
+        Some(None) => {
+            p.refused = Some(wanted);
+            return refuse(p, "the frame generation context was not made");
+        }
+        None => {}
+    }
+    if !ran {
+        return refuse(p, "the list of ours did not run");
+    }
+    if let Some(why) = failure {
+        tracing::warn!("TV_FG_DS: {why}");
+        return refuse(p, "AMD's runtime refused the frame");
+    }
+    p.anew = false;
+    p.earlier = Some(*view);
+    p.pace.reset();
+    RESETS.fetch_add(u64::from(reset), Relaxed);
+    GENERATED[Generator::Fsr.index()].fetch_add(1, Relaxed);
+    DS_GIVEN.fetch_add(1, Relaxed);
+    // DS's pacing floor (its patched swap chain, `KYTY_FSR3_PACING_FLOOR_US`:
+    // no two pictures closer than one refresh): AMD's stock DX12 swap chain
+    // has none, so the title's presents are held two refreshes apart.
+    crate::fsrfg::amd_floor();
+    false
+}
+
 /// A plane the title lays over its picture (a title texture's host copy)
 /// and the format it is read in.
 pub(crate) type Over<'a> = (&'a crate::resource::HostTexture, DXGI_FORMAT);
@@ -1943,6 +2134,11 @@ fn switch(
         if let Some(p) = presenting.as_mut() {
             // Show the last frame's own picture before the caller presents this one.
             p.catch_up(host);
+            // TV_FG_DS: AMD's swap chain stops generating before the
+            // title's presents go the plain way.
+            if let Some(feature) = p.feature.as_ref() {
+                feature.context.unlink_swap_chain();
+            }
         }
         GENERATED_EACH.store(0, Relaxed);
         RUNNING.store(0, Relaxed);
@@ -2035,6 +2231,18 @@ pub(crate) fn present(
         clean_idle_inputs();
         return false;
     }
+    if target.0 == Generator::Dlss && target.1 != 0 && crate::fsrfg::is_amd_swap_chain(swap_chain) {
+        // TV_FG_DS: AMD's swap chain (made because FSR was chosen at the
+        // start) has no Streamline proxy: DLSS-G cannot generate there.
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                "frame generation: DLSS-G chosen on AMD's FSR swap chain (made with FSR chosen at the start); \
+                 restart the game for DLSS-G (said once)"
+            );
+        }
+        return false;
+    }
     if target.0 == Generator::Dlss {
         return streamline_frame(host, swap_chain, shown, over, size, window, format, plain, target.1);
     }
@@ -2071,6 +2279,12 @@ pub(crate) fn present(
     // everything still waiting (shown first, at its time, in order).
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
+        // TV_FG_DS: on AMD's swap chain nothing is generated to a frame the
+        // context was not given (as in Demon's Souls: frame generation
+        // configured off for it).
+        if let Some(feature) = p.feature.as_ref() {
+            feature.context.pause_swap_chain();
+        }
         p.cut();
         p.flush(host, None);
         let now = p.us(Instant::now());
@@ -2124,6 +2338,9 @@ pub(crate) fn present(
     };
     if p.refused == Some(wanted) {
         return aside(p, failed);
+    }
+    if crate::fsrfg::is_amd_swap_chain(&p.swap_chain) {
+        return ds_frame(p, host, shown, size, format, wanted, &inputs, &view, step);
     }
     let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
@@ -2828,7 +3045,15 @@ pub(crate) fn before_resize() {
         };
         // The host settled its own copy lists before entering this hook.
         crate::framewarp::discard_timing();
-        if let Some(p) = fsr.as_mut() { p.resize_ready(done[0]); }
+        if let Some(p) = fsr.as_mut() {
+            // TV_FG_DS: AMD's swap chain generates nothing across the resize
+            // (its buffers change); the next frame given configures it on.
+            if let Some(feature) = p.feature.as_ref() {
+                feature.context.pause_swap_chain();
+                crate::fsrfg::wait_for_amd_presents();
+            }
+            p.resize_ready(done[0]);
+        }
         if let Some(p) = dlss.as_mut() { p.resize_ready(done[1]); }
     }
     *held(&SL_WARPED) = None;
@@ -2884,6 +3109,16 @@ fn pacer(host: &'static Host) {
 pub(crate) fn report(frames: f64) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let seconds = held(&LAST).replace(Instant::now()).map_or(0.0, |last| last.elapsed().as_secs_f64());
+    if crate::fsrfg::amd_swap_chain_on() {
+        tracing::info!(
+            "  TV_FG_DS: AMD swap chain (Demon's Souls way): {} frames of the title given with their HUD-less image, \
+             {} presented without generation; HUD layer armed {}",
+            DS_GIVEN.swap(0, Relaxed),
+            DS_REFUSED.swap(0, Relaxed),
+            crate::tv_uicapa::armed()
+        );
+        crate::fsrfg::report_shown();
+    }
     // Telemetry observes only. Never poll fences or wait behind a presenter.
     let outstanding = |side: &Mutex<Option<Presenting>>| {
         side.try_lock().ok().map(|p| p.as_ref().map_or(0, |p| p.retiring.len()))
