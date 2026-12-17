@@ -493,6 +493,21 @@ function vigilarMando(): void {
 
 function pintar(): void {
   if (modoF1) { pintarF1(); return }
+  // Al repintar (p. ej. tras cambiar un ajuste) las opciones siguen abiertas donde estaban.
+  const cajonAntes = document.getElementById('tv-cajon')
+  const seguirAbierto = !!cajonAntes && !cajonAntes.hidden
+  const scrollAntes = document.querySelector<HTMLElement>('#tv-cajon .tv-cajon-cuerpo')?.scrollTop ?? 0
+  const abiertosAntes = [...document.querySelectorAll<HTMLDetailsElement>('#tv-cajon details.tv-grupo')].map(d => d.open)
+  if (seguirAbierto) queueMicrotask(() => {
+    const c = document.getElementById('tv-cajon')
+    if (!c) return
+    c.hidden = false
+    document.getElementById('tv-opciones')?.setAttribute('aria-expanded', 'true')
+    const ds = [...c.querySelectorAll<HTMLDetailsElement>('details.tv-grupo')]
+    if (ds.length === abiertosAntes.length) ds.forEach((d, i) => { d.open = abiertosAntes[i] })
+    const cuerpo = c.querySelector<HTMLElement>('.tv-cajon-cuerpo')
+    if (cuerpo) cuerpo.scrollTop = scrollAntes
+  })
   const app = document.getElementById('app')!
   const listo = !!s.config.paths.gameDir
   const enMarcha = !!s.proceso?.active
