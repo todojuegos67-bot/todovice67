@@ -570,7 +570,9 @@ pub(crate) fn armar(amd_swap_chain: bool) {
     // Demon's Souls (el juego queda sin HUD = imagen sin HUD para AMD; la capa
     // se dibuja encima en el búfer). Encendida ahí aunque LARP_TV_UICAPA no
     // esté a 1; =0 la apaga también ahí. Fuera de la cadena de AMD, como antes.
-    let on = (on() || (amd_swap_chain && std::env::var("LARP_TV_UICAPA").map_or(true, |v| v.trim() != "0")))
+    static NO_APAGADA: OnceLock<bool> = OnceLock::new();
+    let no_apagada = *NO_APAGADA.get_or_init(|| std::env::var("LARP_TV_UICAPA").map_or(true, |v| v.trim() != "0"));
+    let on = (on() || (amd_swap_chain && no_apagada))
         && crate::dlssfg::generated_each() > 0
         && !crate::xefg::presents()
         && !crate::hdr::hdr_active();
