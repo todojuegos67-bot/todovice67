@@ -1447,10 +1447,16 @@ fn runtime_panel(shown: &mut bool, tick: &mut u16) {
             *tick = tick.wrapping_add(1);
             // Porcentaje y tiempo restante sobre lo que tardó la última vez en este PC
             // (35 s si nunca se midió); si se pasa, la estimación se estira y no llega al 100 % antes de acabar.
-            let esperado = compila_esperada().max(secs * 1.15);
-            let pct = ((secs / esperado) * 100.0).clamp(1.0, 99.0);
-            let queda = (esperado - secs).max(1.0).ceil() as u32;
-            let count = format!("{pct:.0} % · quedan {queda} s");
+            // Sobre lo que tardó la última vez; si se pasa, la barra sigue avanzando despacio hacia
+            // el 99 % (nunca se queda clavada) y en vez de segundos dice "terminando".
+            let base = compila_esperada();
+            let pct = if secs <= base * 0.9 {
+                (secs / base * 100.0).clamp(1.0, 90.0)
+            } else {
+                90.0 + 9.0 * (1.0 - (-(secs - base * 0.9) / (base * 0.5)).exp())
+            };
+            let queda = (base - secs).ceil() as i32;
+            let count = if queda >= 2 && pct < 90.0 { format!("{pct:.0} % · quedan {queda} s") } else { format!("{pct:.0} % · terminando") };
             let filled = (pct / 100.0 * f32::from(u16::MAX)) as u16;
             let secs = secs as u32;
             ULTIMA_COMPILA.store(u64::from(secs.max(1)), std::sync::atomic::Ordering::Relaxed);
@@ -1466,7 +1472,7 @@ fn runtime_panel(shown: &mut bool, tick: &mut u16) {
             });
             if *tick % 4 == 1 {
                 // El lanzador lo lee y abre el aviso en su ventana (la del juego no se pinta mientras tanto).
-                tracing::info!("FSR 4: compilando shaders {secs} s ({pct:.0} %, quedan {queda} s)");
+                tracing::info!("FSR 4: compilando shaders {secs} s ({count})");
             }
             *shown = true;
         }
