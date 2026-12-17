@@ -12569,6 +12569,13 @@ impl State {
         let recorded = self.record_before(list, kind == DISPATCH, || {
             format!("indirect kind {kind} max {max} stride {stride} at {arguments:#x}{}", if parts.is_some() { " in parts" } else { "" })
         });
+        // TV_UICAPA: an indirect draw of the interface is not moved into
+        // the HUD layer; counted (and listed in the sampled frame).
+        if kind != DISPATCH && crate::tv_uicapa::armed() {
+            if let Some(&target) = self.targets.first() {
+                crate::tv_uicapa::indirecto(target as This, crate::pipeline::tv_id(self.pipeline as This));
+            }
+        }
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached on `self.last_sig`.
         let signature = &self.last_sig.2.as_ref().unwrap().0;

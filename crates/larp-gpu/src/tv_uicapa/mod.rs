@@ -179,8 +179,117 @@ pub(crate) fn variante(
 static ARMED: AtomicBool = AtomicBool::new(false);
 /// Fotograma (sube en cada `Present`).
 static EPOCH: AtomicU64 = AtomicU64::new(1);
-/// El destino del último `PS_CopyDithering` (el final).
-static DITHER_TARGET: AtomicUsize = AtomicUsize::new(0);
+/// Los destinos donde se vio `PS_CopyDithering` (por recurso del juego,
+/// no por descriptor). Antes solo el ÚLTIMO: con la cadena rotando 2-3
+/// imágenes y listas grabadas en paralelo (la interfaz grabada en otra
+/// lista antes que la del `PS_CopyDithering` de su fotograma), casi toda la
+/// interfaz caía en una imagen que no era "la última" y se quedaba en el
+/// juego SIN contarse (17/12: 295 desviados en 10 s, fallos []).
+const CONOCIDOS: usize = 8;
+static DITHER_TARGETS: [AtomicUsize; CONOCIDOS] = [const { AtomicUsize::new(0) }; CONOCIDOS];
+static DITHER_NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn conocido(target: usize) -> bool {
+    target != 0 && DITHER_TARGETS.iter().any(|t| t.load(Relaxed) == target)
+}
+
+fn conocer(target: usize) {
+    if target == 0 || conocido(target) {
+        return;
+    }
+    let i = DITHER_NEXT.fetch_add(1, Relaxed) % CONOCIDOS;
+    DITHER_TARGETS[i].store(target, Relaxed);
+}
+
+// ------------------------------------------------------------ motivos sin fallo
+
+/// Por qué un dibujo no fue a la capa sin ser un [`Fallo`] de mezcla.
+#[derive(Clone, Copy)]
+enum Motivo {
+    /// Interfaz sobre un destino que nunca recibió `PS_CopyDithering`.
+    OtroDestino = 0,
+    /// Programa que no es de interfaz sobre el destino final.
+    NoUi = 1,
+    /// El pipeline del host aún no estaba hecho.
+    SinPipeline = 2,
+    /// El destino no tiene copia en el host.
+    SinCopia = 3,
+    /// Dibujo indirecto (`ExecuteIndirect`): no se desvía.
+    Indirecto = 4,
+}
+const MOTIVOS: usize = 5;
+const MOTIVO_NOMBRE: [&str; MOTIVOS] = [
+    "otro_destino",
+    "no_ui",
+    "sin_pipeline",
+    "sin_copia",
+    "indirecto",
+];
+static SILENCIOS: [AtomicU64; MOTIVOS] = [const { AtomicU64::new(0) }; MOTIVOS];
+
+fn silencio(m: Motivo) -> bool {
+    SILENCIOS[m as usize].fetch_add(1, Relaxed);
+    false
+}
+
+// ------------------------------------------------------------ muestra
+
+/// Cada 10 s se pide una muestra; empieza en el siguiente `Present` y dura
+/// un fotograma: cada dibujo de interfaz, `PS_CopyDithering` o sobre un
+/// destino final, con su programa, destino, mezcla y si fue a la capa.
+static MUESTRA_PEDIDA: AtomicBool = AtomicBool::new(false);
+static MUESTRA_ACTIVA: AtomicBool = AtomicBool::new(false);
+static MUESTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const MUESTRA_MAX: usize = 400;
+
+fn muestra(id: u32, target: usize, pipeline: Option<This>, que: &str) {
+    if !MUESTRA_ACTIVA.load(Relaxed) {
+        return;
+    }
+    let mut m = MUESTRA.lock().unwrap_or_else(|e| e.into_inner());
+    if m.len() >= MUESTRA_MAX {
+        return;
+    }
+    let destino = crate::resource::host_copy(target as This).map_or_else(
+        || "sin copia".to_owned(),
+        |t| {
+            // SAFETY: una textura viva.
+            let d = unsafe { t.texture.GetDesc() };
+            format!("{}x{} f{}", d.Width, d.Height, d.Format.0)
+        },
+    );
+    let mezcla = pipeline
+        .and_then(|p| crate::pipeline::host_pipeline(p))
+        .map_or_else(
+            || "-".to_owned(),
+            |hp| {
+                let ui = match &hp.ui {
+                    Some(Ok(_)) => "variante".to_owned(),
+                    Some(Err(f)) => format!("sin variante:{}", f.nombre()),
+                    None => "sin variante".to_owned(),
+                };
+                let st: String = hp.state.chars().take(60).collect();
+                format!("{ui}; {st}")
+            },
+        );
+    let n = m.len();
+    m.push(format!(
+        "#{n} {} -> {target:#x} ({destino}{}) [{mezcla}] => {que}",
+        crate::tv_parpadeo::name(id),
+        if conocido(target) { ", final" } else { "" },
+    ));
+}
+
+/// Un dibujo indirecto en el destino `target` con el programa `id`.
+pub(crate) fn indirecto(target: This, id: u32) {
+    let k = kind(id);
+    if k == UI || conocido(target as usize) {
+        if k == UI {
+            silencio(Motivo::Indirecto);
+        }
+        muestra(id, target as usize, None, "juego: indirecto");
+    }
+}
 
 static DESVIADOS: AtomicU64 = AtomicU64::new(0);
 static COMPUESTOS: AtomicU64 = AtomicU64::new(0);
@@ -294,49 +403,83 @@ pub(crate) fn desviar(
     targets: usize,
     dsv: impl FnOnce() -> Option<Option<D3D12_CPU_DESCRIPTOR_HANDLE>>,
 ) -> bool {
+    let t = target as usize;
     match kind(id) {
         DITHER => {
-            DITHER_TARGET.store(target as usize, Relaxed);
+            conocer(t);
             estado().borrar = true;
+            muestra(id, t, Some(pipeline), "PS_CopyDithering (juego)");
             return false;
         }
         UI => {}
-        _ => return false,
+        _ => {
+            if conocido(t) {
+                silencio(Motivo::NoUi);
+                muestra(id, t, Some(pipeline), "juego: no es interfaz");
+            }
+            return false;
+        }
     }
-    if DITHER_TARGET.load(Relaxed) != target as usize {
-        return false;
+    if !conocido(t) {
+        muestra(id, t, Some(pipeline), "juego: otro_destino");
+        return silencio(Motivo::OtroDestino);
     }
+    let r = desviar_ui(list, target, pipeline, bound, targets, dsv);
+    if MUESTRA_ACTIVA.load(Relaxed) {
+        let que = match r {
+            Ok(()) => "CAPA".to_owned(),
+            Err(Ok(f)) => format!("juego: fallo {}", f.nombre()),
+            Err(Err(m)) => format!("juego: {}", MOTIVO_NOMBRE[m as usize]),
+        };
+        muestra(id, t, Some(pipeline), &que);
+    }
+    match r {
+        Ok(()) => true,
+        Err(Ok(f)) => fallo(f),
+        Err(Err(m)) => silencio(m),
+    }
+}
+
+/// [`desviar`] de un dibujo de interfaz sobre un destino final.
+fn desviar_ui(
+    list: &crate::host::HostList,
+    target: This,
+    pipeline: This,
+    bound: usize,
+    targets: usize,
+    dsv: impl FnOnce() -> Option<Option<D3D12_CPU_DESCRIPTOR_HANDLE>>,
+) -> Result<(), Result<Fallo, Motivo>> {
     if targets != 1 {
-        return fallo(Fallo::Varios);
+        return Err(Ok(Fallo::Varios));
     }
     let Some(hp) = crate::pipeline::host_pipeline(pipeline) else {
-        return false;
+        return Err(Err(Motivo::SinPipeline));
     };
     if hp.pso.as_raw() as usize != bound {
-        return fallo(Fallo::Variante);
+        return Err(Ok(Fallo::Variante));
     }
     let pso = match hp.ui.as_ref() {
         Some(Ok(pso)) => pso,
-        Some(Err(f)) => return fallo(*f),
-        None => return fallo(Fallo::Creacion),
+        Some(Err(f)) => return Err(Ok(*f)),
+        None => return Err(Ok(Fallo::Creacion)),
     };
     let Some(dsv) = dsv() else {
-        return fallo(Fallo::Profundidad);
+        return Err(Ok(Fallo::Profundidad));
     };
     let Some(source) = crate::resource::host_copy(target) else {
-        return false;
+        return Err(Err(Motivo::SinCopia));
     };
     // SAFETY: una textura viva.
     let d = unsafe { source.texture.GetDesc() };
     let size = [d.Width as u32, d.Height];
     let Some(host) = crate::host::host() else {
-        return false;
+        return Err(Err(Motivo::SinCopia));
     };
     let epoch = EPOCH.load(Relaxed);
     let mut st = estado();
     if st.capa.as_ref().is_none_or(|c| c.size != size) {
         let Some(tex) = hacer_capa(host, size) else {
-            return fallo(Fallo::Creacion);
+            return Err(Ok(Fallo::Creacion));
         };
         if let Some(old) = st.capa.replace(Capa { tex, size }) {
             st.viejas.push((epoch, old.tex));
@@ -344,7 +487,7 @@ pub(crate) fn desviar(
         st.borrar = true;
     }
     let Some(capa) = st.capa.as_ref().map(|c| c.tex.clone()) else {
-        return false;
+        return Err(Ok(Fallo::Creacion));
     };
     let view = D3D12_RENDER_TARGET_VIEW_DESC {
         Format: FORMATO,
@@ -378,13 +521,24 @@ pub(crate) fn desviar(
     st.dibujada = true;
     st.en_fotograma += 1;
     DESVIADOS.fetch_add(1, Relaxed);
-    true
+    Ok(())
 }
 
 /// En cada `Present` del juego (antes de mostrarlo): la capa, si se dibujó
 /// en este fotograma, para ponerla como plano encima de todo lo mostrado.
 pub(crate) fn al_presentar() -> Option<Arc<crate::resource::HostTexture>> {
     let epoch = EPOCH.fetch_add(1, Relaxed);
+    if MUESTRA_ACTIVA.swap(false, Relaxed) {
+        let m = std::mem::take(&mut *MUESTRA.lock().unwrap_or_else(|e| e.into_inner()));
+        tracing::info!(
+            "TV_UICAPA muestra: un fotograma, {} dibujos (interfaz, PS_CopyDithering o sobre un destino final):\n{}",
+            m.len(),
+            m.join("\n")
+        );
+    }
+    if MUESTRA_PEDIDA.swap(false, Relaxed) && armed() {
+        MUESTRA_ACTIVA.store(true, Relaxed);
+    }
     let mut st = estado();
     st.viejas.retain(|(at, _)| at + 8 > epoch);
     let capa = std::mem::take(&mut st.dibujada)
@@ -421,7 +575,10 @@ pub(crate) fn armar(_amd_swap_chain: bool) {
 
 /// Si `t` es la capa (el plano que `al_presentar` añadió).
 pub(crate) fn es_capa(t: &crate::resource::HostTexture) -> bool {
-    estado().capa.as_ref().is_some_and(|c| std::ptr::eq(Arc::as_ptr(&c.tex), t))
+    estado()
+        .capa
+        .as_ref()
+        .is_some_and(|c| std::ptr::eq(Arc::as_ptr(&c.tex), t))
 }
 
 static AMD_DADOS: AtomicU64 = AtomicU64::new(0);
@@ -456,16 +613,32 @@ fn informe() {
             (n != 0).then(|| format!("{}={n}", Fallo::de(i).nombre()))
         })
         .collect();
+    let silencios: Vec<String> = SILENCIOS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let n = n.swap(0, Relaxed);
+            (n != 0).then(|| format!("{}={n}", MOTIVO_NOMBRE[i]))
+        })
+        .collect();
+    MUESTRA_PEDIDA.store(true, Relaxed);
     let (dados, registrada) = (AMD_DADOS.swap(0, Relaxed), AMD_REGISTRADA.swap(0, Relaxed));
     if crate::fsrfg::amd_swap_chain_on() {
-        tracing::info!("FSR FG AMD swapchain: {dados} frames given, UI layer registered {registrada}");
+        tracing::info!(
+            "FSR FG AMD swapchain: {dados} frames given, UI layer registered {registrada}"
+        );
     }
-    if desviados == 0 && fallos.is_empty() {
+    if desviados == 0 && fallos.is_empty() && silencios.is_empty() {
         return;
     }
+    let finales = DITHER_TARGETS
+        .iter()
+        .filter(|t| t.load(Relaxed) != 0)
+        .count();
     tracing::info!(
-        "TV_UICAPA: 10 s: {desviados} dibujos de interfaz a la capa, al juego por fallo: [{}], fotogramas compuestos (total) {compuestos}, armado {}",
+        "TV_UICAPA: 10 s: {desviados} dibujos de interfaz a la capa, al juego por fallo: [{}], al juego sin fallo: [{}], destinos finales {finales}, fotogramas compuestos (total) {compuestos}, armado {}",
         fallos.join(" "),
+        silencios.join(" "),
         armed()
     );
 }
