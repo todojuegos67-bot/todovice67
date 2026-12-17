@@ -17626,6 +17626,7 @@ impl Meter {
         crate::tv_parpadeo::second();
         crate::tv_esperas::second(frames);
         crate::tv_weave::second(frames);
+        crate::tv_oleada4::second(frames, crate::host::now_ms());
         crate::heaps::second();
         crate::heapfeed::line(frames);
         crate::shadow::object_direct_line(frames);

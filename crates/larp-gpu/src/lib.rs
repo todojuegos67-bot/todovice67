@@ -39,6 +39,7 @@ mod tv_parpadeo;
 mod tv_esperas;
 pub mod tv_weave;
 mod tv_nan;
+mod tv_oleada4;
 mod tv_uicapa;
 mod poolheap;
 mod ownedslab;

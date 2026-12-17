@@ -812,6 +812,9 @@ pub(crate) struct State {
     heap_pass_heap: usize,
     /// Indices in the current pass's spans requiring notes outside the batch lock.
     heap_use_notes: smallvec::SmallVec<[usize; 16]>,
+    /// TodoVice 67 oleada 4 (`LARP_TV_OLEADA4=1`): constant vectors of the
+    /// roots kept across lists and slot type changes (`crate::tv_oleada4`).
+    tv_const_pool: crate::tv_oleada4::ConstPool,
 }
 
 /// Free-threaded D3D12 `IUnknown` hold buffered on `State` until list close/cut.
@@ -5308,12 +5311,21 @@ impl State {
             heap_pass_owed,
             heap_pass_heap,
             heap_use_notes,
+            tv_const_pool,
         } = self;
         for &(heap, first, n) in dynamic.iter() {
             crate::descriptor::release_dynamic(heap, first, n);
         }
         *pipeline = 0;
         *heaps = [0; 2];
+        if crate::tv_oleada4::on() {
+            for root in graphics.drain(..).chain(compute.drain(..)) {
+                if let Root::Constants(v) = root {
+                    tv_const_pool.give(v);
+                }
+            }
+            tv_const_pool.flush();
+        }
         graphics.reuse();
         compute.reuse();
         *vertex = [VertexView::default(); 32];
@@ -5774,19 +5786,38 @@ impl State {
             at.built.prior |= at.built.made;
             (at.table, at.described, at.built.made) = (handle, crate::tablefill::unfilled(handle), false);
         }
-        set(self.roots(compute), slot, Root::Table(handle));
+        self.tv_set(compute, slot, Root::Table(handle));
+    }
+
+    /// [`set`], and with `LARP_TV_OLEADA4=1` the constants vector it
+    /// replaces kept for the next [`Self::set_constants`] (off: [`set`]).
+    #[inline]
+    fn tv_set(&mut self, compute: bool, slot: u32, root: Root) {
+        if !crate::tv_oleada4::on() {
+            set(self.roots(compute), slot, root);
+            return;
+        }
+        let roots = if compute { &mut self.compute } else { &mut self.graphics };
+        let s = slot as usize;
+        if roots.len() <= s {
+            roots.resize(s + 1, Root::None);
+        }
+        if let Root::Constants(v) = std::mem::replace(&mut roots[s], root) {
+            self.tv_const_pool.give(v);
+        }
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64, size: u64) {
-        set(self.roots(compute), slot, Root::View(address, size));
+        self.tv_set(compute, slot, Root::View(address, size));
     }
 
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
-        let roots = self.roots(compute);
         let s = slot as usize;
-        if !matches!(roots.get(s), Some(Root::Constants(_))) {
-            set(roots, slot, Root::Constants(Vec::new()));
+        if !matches!(self.roots_ref(compute).get(s), Some(Root::Constants(_))) {
+            let fresh = if crate::tv_oleada4::on() { self.tv_const_pool.take() } else { Vec::new() };
+            self.tv_set(compute, slot, Root::Constants(fresh));
         }
+        let roots = self.roots(compute);
         if let Root::Constants(c) = &mut roots[s] {
             let end = offset as usize + values.len();
             if c.len() < end {
