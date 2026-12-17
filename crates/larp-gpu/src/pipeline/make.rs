@@ -1465,7 +1465,7 @@ fn runtime_panel(shown: &mut bool, tick: &mut u16) {
                 rows: vec![
                     Row { band: Band::Plain, spans: vec![
                         Span { column: 0, text: format!("Compilando FSR 4 (primera vez): {pct:.0} %"), tone: Tone::Text },
-                        Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
+                        Span { column: COLUMNS - count.len() as u16, text: count.clone(), tone: Tone::Value },
                     ] },
                     Row { band: Band::Meter { parts: vec![(filled, [0x4a, 0xde, 0x80])], mark: None, thick: 10 }, spans: Vec::new() },
                 ],
@@ -2503,7 +2503,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
                 band: Band::Plain,
                 spans: vec![
                     Span { column: 0, text: "Compilando shaders".into(), tone: Tone::Text },
-                    Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
+                    Span { column: COLUMNS - count.len() as u16, text: count.clone(), tone: Tone::Value },
                 ],
             },
             Row {
