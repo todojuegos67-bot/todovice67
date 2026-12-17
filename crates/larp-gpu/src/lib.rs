@@ -38,6 +38,7 @@ mod tv_vram_medida;
 mod tv_parpadeo;
 mod tv_esperas;
 mod tv_nan;
+mod tv_uicapa;
 mod poolheap;
 mod ownedslab;
 pub mod heapfeed;

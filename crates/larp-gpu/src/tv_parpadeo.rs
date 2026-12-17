@@ -55,6 +55,7 @@ pub(crate) fn intern(name: Option<&str>) -> u32 {
     let id = n.names.len() as u32;
     n.ids.insert(name.into(), id);
     crate::tv_nan::named(id, name);
+    crate::tv_uicapa::named(id, name);
     id
 }
 

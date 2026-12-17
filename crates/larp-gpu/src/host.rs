@@ -13301,6 +13301,12 @@ impl HostList {
         unsafe { self.list.ResourceBarrier(&[barrier]) };
     }
 
+    /// TV_UICAPA: [`HostList::own_use`] for a texture of the layer's own
+    /// (back to its rest when the list closes).
+    pub(crate) fn own_state(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) {
+        self.own_use(copy, wanted);
+    }
+
     /// Before the close: every texture of the layer's own the list has out
     /// of its resting state goes back to it ([`HostList::own_use`]).
     fn own_back(&self) {
@@ -16329,6 +16335,17 @@ impl Host {
             tracing::warn!(format = desc.Format.0, "present: a picture of this format cannot be presented");
             return None;
         };
+        // TV_UICAPA (`crate::tv_uicapa`): the HUD drawn into its own layer
+        // this frame goes over everything shown (real and generated
+        // pictures) as one more plane, the last.
+        let with_ui: Vec<std::sync::Arc<crate::resource::HostTexture>>;
+        let over: &[std::sync::Arc<crate::resource::HostTexture>] = match crate::tv_uicapa::al_presentar() {
+            Some(layer) => {
+                with_ui = over.iter().cloned().chain(std::iter::once(layer)).collect();
+                &with_ui
+            }
+            None => over,
+        };
         // The planes laid over the first, each with the format it is read
         // in: its own as the window has it.
         let over: Vec<(&crate::resource::HostTexture, DXGI_FORMAT, u32, u32)> = over
@@ -16374,6 +16391,8 @@ impl Host {
             };
         }
         let p = presenter.as_mut()?;
+        // TV_UICAPA: whether the title's next interface draws go into the layer.
+        crate::tv_uicapa::armar(crate::fsrfg::is_amd_swap_chain(&p.swap_chain));
         // Issue #96: if the HWND was destroyed under the swap chain (session change, a close
         // that reached the title's own procedure), end the run instead of running on as a
         // headless zombie process; #267: through the title's ending, not `process::exit`.
