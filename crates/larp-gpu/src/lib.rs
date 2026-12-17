@@ -75,6 +75,7 @@ mod fsrfg;
 mod hudlayer;
 #[allow(dead_code)] // TodoVice 67: nuestro ritmo de FSR FG, apagado (camino de VODKA 0.7.7).
 mod fgpace;
+mod fsrpace;
 pub mod capture;
 pub mod console;
 pub mod copyback;

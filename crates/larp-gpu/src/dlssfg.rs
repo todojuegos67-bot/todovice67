@@ -631,8 +631,17 @@ static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
-static LATE: AtomicU64 = AtomicU64::new(0);
-static DROPPED: AtomicU64 = AtomicU64::new(0);
+/// TodoVice 67: why generated pictures were not presented (info line):
+/// made but their frame was shown as it is; queued but let go at a resize;
+/// queued but their Present did not succeed; pictures the title waited for
+/// (its older set still waiting); pictures shown over 2 ms after their time;
+/// frames presented as they are at a warm-up or discontinuity.
+static REAL_ONLY: AtomicU64 = AtomicU64::new(0);
+static LET_GO_RESIZE: AtomicU64 = AtomicU64::new(0);
+static LET_GO_PRESENT: AtomicU64 = AtomicU64::new(0);
+static TITLE_WAITED: AtomicU64 = AtomicU64::new(0);
+static PACER_LATE: AtomicU64 = AtomicU64::new(0);
+static WARM_UP: AtomicU64 = AtomicU64::new(0);
 static COPIED: AtomicU64 = AtomicU64::new(0);
 static UNSUBMITTED: AtomicU64 = AtomicU64::new(0);
 /// Since the start; by generator.
@@ -1274,78 +1283,40 @@ fn preflight(
     }
 }
 
+/// The title's frame arrivals: steps and their average (two-step), reset by
+/// a pause or a loss of focus. TodoVice 67: the old gate (`permit`) that
+/// refused the generated pictures of a frame off the average by a quarter
+/// is gone; [`crate::fsrpace`] plans when everything is shown.
 #[derive(Default)]
 struct Cadence {
     arrival: Option<Instant>,
     interval: Option<Duration>,
-    kept: Option<Instant>,
-    paired: bool,
-    /// TodoVice 67: frames generated to each of the title's (0 is taken as 1).
-    each: u32,
 }
 
 impl Cadence {
     fn arrive(&mut self, now: Instant, focused: bool) -> Option<Duration> {
         if !focused {
-            *self = Self { each: self.each, ..Self::default() };
+            *self = Self::default();
             return None;
         }
         let step = now.saturating_duration_since(self.arrival.replace(now)?);
         if step > Duration::from_millis(100) {
-            *self = Self { arrival: Some(now), each: self.each, ..Self::default() };
+            *self = Self { arrival: Some(now), ..Self::default() };
             return None;
         }
         let sample = step.max(Duration::from_millis(4));
         self.interval = Some(self.interval.map_or(sample, |prev| (prev + sample) / 2));
         Some(step)
     }
-
-    fn permit(&self, now: Instant, caught_up: bool) -> bool {
-        let Some(interval) = self.interval else { return false };
-        if caught_up { return false; }
-        let Some(kept) = self.kept else { return true };
-        let elapsed = now.saturating_duration_since(kept);
-        let tolerance = self.tolerance(interval);
-        // A real-only recovery breaks the pair. Its next arrival may be a
-        // full interval later, so only enforce the lower bound in that case.
-        elapsed >= tolerance && (!self.paired || elapsed <= interval - tolerance)
-    }
-
-    fn earliest_real(&self) -> Option<Instant> {
-        let interval = self.interval?;
-        self.kept?.checked_add(self.tolerance(interval))
-    }
-
-    /// Half the gap between two pictures shown: a quarter of the interval
-    /// at 2x (upstream's), an eighth at 4x.
-    fn tolerance(&self, interval: Duration) -> Duration {
-        interval / (2 * (self.each.max(1) + 1))
-    }
 }
 
-/// TodoVice 67: what is shown after the first generated picture of a
-/// title's frame presented at `entered`, `each` generated to it, the
-/// title's frames `interval` apart: generated 1 to `each - 1`, then the
-/// title's own, the k-th at `entered + k * interval / (each + 1)`.
-fn schedule(entered: Instant, interval: Duration, each: u32) -> Vec<(Shown, Instant)> {
-    let n = each.max(1);
-    (1..=n)
-        .filter_map(|k| {
-            let shown = if k < n { Shown::Generated(k as usize) } else { Shown::Kept };
-            Some((shown, entered.checked_add(interval * k / (n + 1))?))
-        })
-        .collect()
-}
-
-/// TodoVice 67: drop policy when the title's next frame arrives while
-/// pictures of the last are still queued: the generated ones still waiting
-/// are let go (counted), and the title's own is shown at the time the first
-/// waiting one was due (never before it), so it is never lost or reordered.
-/// Returns (generated let go, when the title's own is shown), or None if
-/// nothing waits.
-fn early_real(queue: &std::collections::VecDeque<(Shown, Instant)>) -> (usize, Option<Instant>) {
-    let dropped = queue.iter().filter(|(s, _)| *s != Shown::Kept).count();
-    (dropped, queue.front().map(|&(_, at)| at))
+/// TodoVice 67: one picture waiting for the pacer: which, when, and the set
+/// of pictures it is in (two sets alternate, so a frame's pictures can wait
+/// while the next frame's are written).
+struct Queued {
+    shown: Shown,
+    at: Instant,
+    pictures: Arc<Pictures>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1354,20 +1325,6 @@ enum Show {
     Called { entered: Instant, returned: Instant, hr: i32 },
 }
 
-impl Show {
-    #[cfg(test)]
-    fn due(self, interval: Duration) -> Option<Instant> {
-        self.schedule(interval, 1).and_then(|s| s.last().map(|&(_, at)| at))
-    }
-
-    /// TodoVice 67: [`schedule`] from this first generated picture's Present, if it was shown.
-    fn schedule(self, interval: Duration, each: u32) -> Option<Vec<(Shown, Instant)>> {
-        match self {
-            Self::Called { entered, hr: 0, .. } => Some(schedule(entered, interval, each)),
-            _ => None,
-        }
-    }
-}
 
 
 // ---------------------------------------------------------------------------
@@ -1416,6 +1373,8 @@ struct Presenting {
     sent: u64,
     lists: Vec<OwnList>,
     pictures: Option<Arc<Pictures>>,
+    /// TodoVice 67: the other set of pictures (the last frame's, maybe still waiting).
+    spare: Option<Arc<Pictures>>,
     feature: Option<Arc<Feature>>,
     /// What a feature that could not be made was asked for: not asked again.
     refused: Option<Made>,
@@ -1424,11 +1383,15 @@ struct Presenting {
     stretched: Option<(ID3D12Resource, [u32; 2], i32)>,
     /// Things lists of ours name, each until our fence passes its value.
     retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
-    /// FSR queues, after the first generated picture of a call, the other
-    /// generated ones and then exactly one real picture, each at its time
-    /// (TodoVice 67: 1 to 3 generated); the earliest first.
-    queue: std::collections::VecDeque<(Shown, Instant)>,
+    /// FSR queues, for each frame of the title's, its generated pictures and
+    /// then exactly one real picture, each at its time (TodoVice 67: 1 to 3
+    /// generated, all of them, the first too); the earliest first. Up to
+    /// two frames' wait at once, one per set of pictures.
+    queue: std::collections::VecDeque<Queued>,
     cadence: Cadence,
+    /// TodoVice 67: when the queued pictures are shown, on a clock in µs from `clock`.
+    pace: crate::fsrpace::Pace,
+    clock: Instant,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     /// The next evaluation starts anew: the frame before it was not given
@@ -1459,6 +1422,7 @@ impl Presenting {
             sent: 0,
             lists: Vec::new(),
             pictures: None,
+            spare: None,
             feature: None,
             refused: None,
             warp_field: None,
@@ -1467,6 +1431,8 @@ impl Presenting {
             retiring: Vec::new(),
             queue: std::collections::VecDeque::new(),
             cadence: Cadence::default(),
+            pace: crate::fsrpace::Pace::default(),
+            clock: Instant::now(),
             earlier: None,
             anew: true,
             failures: 0,
@@ -1493,6 +1459,7 @@ impl Presenting {
 
     fn release_images(&mut self) {
         self.pictures = None;
+        self.spare = None;
         self.warp_field = None;
         self.stretched = None;
     }
@@ -1500,6 +1467,8 @@ impl Presenting {
     fn resize_ready(&mut self, done: Finished) {
         retire_completed(&mut self.retiring, done);
         if !self.queue.is_empty() {
+            let let_go = self.queue.iter().filter(|q| q.shown != Shown::Kept).count();
+            LET_GO_RESIZE.fetch_add(let_go as u64, Relaxed);
             self.queue.clear();
             CANCELED.fetch_add(1, Relaxed);
         }
@@ -1586,10 +1555,9 @@ impl Presenting {
         self.retiring.push((self.sent, thing));
     }
 
-    /// Shows one of our pictures: put into the swap chain's buffer on a
-    /// list of ours, with the planes over it, then presented.
-    fn show(&mut self, host: &Host, shown: Shown) -> Show {
-        let Some(pictures) = self.pictures.clone() else { return Show::NotSubmitted };
+    /// Shows one of our pictures of the set `pictures`: put into the swap
+    /// chain's buffer on a list of ours, with the planes over it, then presented.
+    fn show_from(&mut self, host: &Host, shown: Shown, pictures: Arc<Pictures>) -> Show {
         let source = match shown {
             Shown::Kept => &pictures.kept,
             Shown::Generated(i) => match pictures.generated.get(i) {
@@ -1641,7 +1609,7 @@ impl Presenting {
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
             // Generated pictures after the first are the pacer's, already scheduled.
-        }, |cadence| shown != Shown::Generated(0) || cadence.permit(Instant::now(), false));
+        }, |_| true);
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
@@ -1678,23 +1646,70 @@ impl Presenting {
     fn reset_cadence(&mut self) {
         self.cut();
         self.cadence = Cadence::default();
+        self.pace.reset();
         self.kept_failures = 0;
+    }
+
+    fn us(&self, at: Instant) -> u64 {
+        at.saturating_duration_since(self.clock).as_micros() as u64
+    }
+
+    fn at(&self, us: u64) -> Instant {
+        self.clock + Duration::from_micros(us)
+    }
+
+    /// TodoVice 67: shows, each at its time (waiting for it), the pictures
+    /// waiting, all or those of the set `only`; none is let go.
+    fn flush(&mut self, host: &Host, only: Option<&Arc<Pictures>>) {
+        while let Some(front) = self.queue.front() {
+            if only.is_some_and(|set| !Arc::ptr_eq(set, &front.pictures)) {
+                // Sets alternate frame by frame: the older set's pictures come first.
+                break;
+            }
+            let Queued { shown, at, pictures } = self.queue.pop_front().expect("front");
+            TITLE_WAITED.fetch_add(1, Relaxed);
+            wait_for_picture(at);
+            self.present_queued(host, shown, at, pictures);
+        }
+    }
+
+    /// TodoVice 67: one waiting picture, due at `at`, now.
+    fn present_queued(&mut self, host: &Host, shown: Shown, at: Instant, pictures: Arc<Pictures>) {
+        self.reap();
+        let late = Instant::now().saturating_duration_since(at);
+        if late > Duration::from_millis(2) {
+            PACER_LATE.fetch_add(1, Relaxed);
+        }
+        tracing::trace!(due = ?at, late_us = late.as_micros() as u64, ?shown, "FSR waiting picture");
+        if shown == Shown::Kept {
+            self.kept_from(host, true, pictures);
+        } else if !matches!(self.show_from(host, shown, pictures), Show::Called { hr: 0, .. }) {
+            // A generated picture not shown: the title's own still comes at its time.
+            LET_GO_PRESENT.fetch_add(1, Relaxed);
+        }
     }
 
     fn real_only(&mut self, host: &Host, reason: &'static str) -> bool {
         tracing::trace!(reason, "FSR real frame only");
         self.cut();
-        if let Some(at) = self.cadence.earliest_real() {
-            wait_for_picture(at);
-        }
+        self.flush(host, None);
         self.kept(host, false)
     }
 
     fn kept(&mut self, host: &Host, paired: bool) -> bool {
-        match deliver_kept(paired, || self.show(host, Shown::Kept)) {
-            Show::Called { entered, hr, .. } => {
-                self.cadence.kept = Some(entered);
-                self.cadence.paired = paired && hr == 0;
+        let Some(pictures) = self.pictures.clone() else {
+            self.cut();
+            return false;
+        };
+        self.kept_from(host, paired, pictures)
+    }
+
+    fn kept_from(&mut self, host: &Host, paired: bool, pictures: Arc<Pictures>) -> bool {
+        match deliver_kept(paired, || self.show_from(host, Shown::Kept, pictures.clone())) {
+            Show::Called { entered, returned, hr } => {
+                tracing::trace!(?entered, ?returned, hr, "FSR title's picture");
+                let at = self.us(entered);
+                self.pace.shown(at);
                 self.kept_failures = if hr < 0 { self.kept_failures.saturating_add(1) } else { 0 };
                 if self.kept_failures >= FAILURES_TO_GIVE_UP {
                     give_up(Generator::Fsr, format_args!("repeated real Present failures ({hr})"));
@@ -1717,19 +1732,14 @@ impl Presenting {
         }
     }
 
+    /// Shows everything still waiting (each at its time), the title's own
+    /// pictures included: before a frame of the title's is presented as it is.
     // Both claimants hold PRESENTING through the deadline and DXGI call.
     fn catch_up(&mut self, host: &Host) -> bool {
-        let Some(&(_, due)) = self.queue.front() else { return false };
-        self.reap();
-        // TodoVice 67: generated pictures still waiting are dropped; the
-        // title's own is shown at the time the next one was due.
-        let (dropped, _) = early_real(&self.queue);
-        DROPPED.fetch_add(dropped as u64, Relaxed);
-        self.queue.clear();
-        wait_for_picture(due);
-        LATE.fetch_add(1, Relaxed);
-        tracing::trace!(?due, wake = ?Instant::now(), "FSR kept picture claimed by title");
-        self.kept(host, true);
+        if self.queue.is_empty() {
+            return false;
+        }
+        self.flush(host, None);
         true
     }
 
@@ -1738,6 +1748,9 @@ impl Presenting {
     fn pictures_for(&mut self, size: [u32; 2], format: DXGI_FORMAT, count: usize, over: &[Over]) -> Option<Arc<Pictures>> {
         let key = (size[0], size[1], format.0);
         let (over_descs, over_for): (Vec<_>, Vec<_>) = over.iter().map(|plane| describe(&plane.0.texture)).unzip();
+        // TodoVice 67: two sets alternate, frame by frame: the last frame's
+        // pictures may still wait in the other.
+        std::mem::swap(&mut self.pictures, &mut self.spare);
         if let Some(p) =
             self.pictures.as_ref().filter(|p| p.made_for == key && p.generated.len() == count && p.over_for == over_for)
         {
@@ -2038,10 +2051,7 @@ pub(crate) fn present(
         crate::framewarp::note(crate::framewarp::WarpState::BlockedByFg);
     }
     let Some(p) = presenting.as_mut() else { return false };
-    let caught_up = p.catch_up(host);
-    if !caught_up {
-        p.reap();
-    }
+    p.reap();
     if GAVE_UP[Generator::Fsr.index()].get().is_some() {
         return false;
     }
@@ -2052,15 +2062,19 @@ pub(crate) fn present(
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
     let step = p.cadence.arrive(arrival, focused_window(swap_chain));
+    match step {
+        Some(step) => p.pace.step(step.as_micros() as u64),
+        None => p.pace.reset(),
+    }
     let inputs = take_submitted();
-    // Why this frame is presented as it is, if it is.
+    // Why this frame is presented as it is, if it is: by the caller, after
+    // everything still waiting (shown first, at its time, in order).
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
         p.cut();
-        if let Some(at) = p.cadence.earliest_real() {
-            wait_for_picture(at);
-        }
-        p.cadence.paired = false;
+        p.flush(host, None);
+        let now = p.us(Instant::now());
+        p.pace.shown(now);
         false
     };
     if plain {
@@ -2068,8 +2082,7 @@ pub(crate) fn present(
     }
     let Some(step) = step else {
         tracing::trace!("FSR warm-up or discontinuity, presenting real frame");
-        p.cut();
-        return false;
+        return aside(p, &WARM_UP);
     };
     let Some(inputs) = inputs else { return aside(p, &NO_INPUTS) };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
@@ -2116,6 +2129,9 @@ pub(crate) fn present(
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
+    // TodoVice 67: this set's pictures of two frames ago must be out before it
+    // is written (shown at their times; rare: they are due before this frame).
+    p.flush(host, Some(&pictures));
     let reset = p.anew || inputs.reset || p.earlier.is_none();
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
     let mut made = None;
@@ -2238,28 +2254,25 @@ pub(crate) fn present(
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     debug_assert!((1..=FSR_MOST_OURS).contains(&each));
-    p.cadence.each = each;
-    if !p.cadence.permit(Instant::now(), caught_up) {
-        DROPPED.fetch_add(1, Relaxed);
-        return p.real_only(host, if caught_up { "catch-up" } else { "spacing" });
-    }
-    let first = p.show(host, Shown::Generated(0));
-    let Some(rest) = p.cadence.interval.and_then(|interval| first.schedule(interval, each)) else {
-        DROPPED.fetch_add(1, Relaxed);
-        p.cut();
-        return match first {
-            Show::Called { hr, .. } if hr > 0 => {
-                // Occlusion and other statuses are ambiguous. Do not replay.
-                UNDELIVERED.fetch_add(1, Relaxed);
-                true
-            }
-            _ => p.real_only(host, "generated picture rejected or unavailable"),
-        };
+    // TodoVice 67: every picture of this frame, the first generated one
+    // too, is queued at the time [`crate::fsrpace`] plans: all `each`
+    // generated, evenly spaced, then the title's, none refused or let go.
+    let (arrived, ready) = (p.us(arrival), p.us(Instant::now()));
+    let Some(times) = p.pace.plan(arrived, ready, each) else {
+        REAL_ONLY.fetch_add(u64::from(each), Relaxed);
+        return p.real_only(host, "frame time not known yet");
     };
-    if let (Show::Called { returned, .. }, Some(&(_, due))) = (first, rest.last()) {
-        tracing::trace!(?due, ?returned, already_due = returned >= due, "FSR kept deadline");
-    }
-    p.queue = rest.into();
+    let rest: Vec<Queued> = times
+        .iter()
+        .enumerate()
+        .map(|(k, &at)| Queued {
+            shown: if k < each as usize { Shown::Generated(k) } else { Shown::Kept },
+            at: p.at(at),
+            pictures: pictures.clone(),
+        })
+        .collect();
+    tracing::trace!(first = ?rest.first().map(|q| q.at), kept = ?rest.last().map(|q| q.at), "FSR frame planned");
+    p.queue.extend(rest);
     drop(presenting);
     WAITING.notify_one();
     true
@@ -2832,29 +2845,31 @@ fn pacer(host: &'static Host) {
     crate::host::frame_thread();
     let mut presenting = held(&PRESENTING);
     loop {
-        let due = presenting.as_ref().and_then(|p| p.queue.front().map(|&(_, at)| at));
+        let due = presenting.as_ref().and_then(|p| p.queue.front().map(|q| q.at));
         presenting = match due {
             None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
             Some(at) => {
                 let now = Instant::now();
-                if at > now {
-                    let guard = WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0;
+                // TodoVice 67: the timed wait wakes up to a millisecond or two
+                // late (its timeout is in whole ms): it is used until 1.5 ms
+                // before, the rest is spun out with the lock let go.
+                let spin = Duration::from_micros(1_500);
+                if at > now + spin {
+                    let guard = WAITING.wait_timeout(presenting, at - now - spin).unwrap_or_else(|e| e.into_inner()).0;
                     tracing::trace!(due = ?at, wake_and_reacquire = ?Instant::now(), "FSR pacer");
                     guard
+                } else if at > now {
+                    drop(presenting);
+                    while Instant::now() < at {
+                        std::thread::yield_now();
+                    }
+                    held(&PRESENTING)
                 } else {
                     if let Some(p) = presenting.as_mut()
-                        && let Some((shown, _)) = p.queue.pop_front()
+                        && let Some(Queued { shown, at, pictures }) = p.queue.pop_front()
                     {
                         let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
-                        p.reap();
-                        tracing::trace!(due = ?at, late_us = (now - at).as_micros() as u64, ?shown, "FSR worker picture");
-                        if shown == Shown::Kept {
-                            p.queue.clear();
-                            p.kept(host, true);
-                        } else if !matches!(p.show(host, shown), Show::Called { hr: 0, .. }) {
-                            // A generated picture not shown: the title's own still comes at its time.
-                            DROPPED.fetch_add(1, Relaxed);
-                        }
+                        p.present_queued(host, shown, at, pictures);
                     }
                     presenting
                 }
@@ -2893,13 +2908,18 @@ pub(crate) fn report(frames: f64) {
         generated_per_second = per_second(generated_shown), real_per_second = per_second(presented - generated_shown),
         statuses = take(&STATUS), errors = take(&ERRORS), resize_canceled = take(&CANCELED),
         undelivered = take(&UNDELIVERED), not_submitted = take(&NOT_SUBMITTED),
+        generated_made = GENERATED[fsr].load(Relaxed),
+        generated_real_only = take(&REAL_ONLY), let_go_resize = take(&LET_GO_RESIZE),
+        let_go_present = take(&LET_GO_PRESENT), title_waited = take(&TITLE_WAITED),
+        pacer_late = take(&PACER_LATE), warm_up = take(&WARM_UP),
+        stepped_aside = STEPPED_ASIDE.load(Relaxed), no_inputs = NO_INPUTS.load(Relaxed),
+        no_camera = NO_CAMERA.load(Relaxed), failed = FAILED[fsr].load(Relaxed),
         "FSR presentation outcomes");
     tracing::debug!(
         "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
          it ({:.1} of them generated), {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
          for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
-         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
-         next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
+         {:.2} with FSR (generation, feature or list), {:.2} resets; {} inputs of lists never submitted; since the \
          start {} FSR contexts made, {} input copy pairs",
         match (running(), generated_each()) {
             (Some(generator), n) if n != 0 => format!("{} {}x", generator.name(), n + 1),
@@ -2917,8 +2937,6 @@ pub(crate) fn report(frames: f64) {
         take(&FAILED[dlss]) / frames,
         take(&FAILED[fsr]) / frames,
         take(&RESETS) / frames,
-        take(&LATE) / frames,
-        take(&DROPPED) / frames,
         UNSUBMITTED.swap(0, Relaxed),
         FEATURES.load(Relaxed),
         COPIES_MADE.load(Relaxed),
@@ -2928,128 +2946,6 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
-
-    /// TodoVice 67: FSR x2/x3/x4: after the first generated picture, the
-    /// other generated ones then the title's, evenly spaced over the
-    /// interval, the title's last, none overlapping, for random frame times.
-    #[test]
-    fn fsr_schedule_spaces_n_generated_then_the_real_one_evenly() {
-        use super::{Cadence, Duration, Instant, Show, Shown, schedule};
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let base = Instant::now();
-        for _ in 0..200_000 {
-            let each = (next() % 3) as u32 + 1;
-            // 4 ms to 100 ms between the title's frames, to the microsecond.
-            let interval = Duration::from_micros(4_000 + next() % 96_001);
-            let entered = base + Duration::from_micros(next() % 1_000_000);
-            let s = schedule(entered, interval, each);
-            assert_eq!(s.len(), each as usize);
-            assert_eq!(s.last().unwrap().0, Shown::Kept);
-            let step = interval / (each + 1);
-            let mut prev = entered;
-            for (k, &(shown, at)) in s.iter().enumerate() {
-                let k = k + 1;
-                if k < each as usize {
-                    assert_eq!(shown, Shown::Generated(k));
-                }
-                assert!(at > prev, "overlap at {k} of {each}");
-                let gap = at - prev;
-                // Even: each gap within a microsecond of interval / (each + 1).
-                assert!(gap.abs_diff(step) <= Duration::from_micros(1), "{gap:?} vs {step:?}");
-                prev = at;
-            }
-            // The title's own before its next frame, one gap ahead of it.
-            assert!(prev < entered + interval);
-            assert!((entered + interval - prev).abs_diff(step) <= Duration::from_micros(1));
-            // Show::schedule only for a shown first picture.
-            let ok = Show::Called { entered, returned: entered, hr: 0 };
-            assert_eq!(ok.schedule(interval, each).unwrap(), s);
-            assert!(Show::Called { entered, returned: entered, hr: 1 }.schedule(interval, each).is_none());
-            assert!(Show::NotSubmitted.schedule(interval, each).is_none());
-            // The next title frame, an interval on, falls in the window the
-            // cadence permits after the title's picture shown at `prev`.
-            let c = Cadence { interval: Some(interval), kept: Some(prev), paired: true, each, ..Cadence::default() };
-            assert!(c.permit(entered + interval, false));
-            assert!(!c.permit(prev + c.tolerance(interval) / 2, false));
-            assert!(c.earliest_real().unwrap() > prev);
-        }
-        // 2x is upstream's: a half interval, the quarter tolerance.
-        let i = Duration::from_millis(20);
-        assert_eq!(schedule(base, i, 1), vec![(Shown::Kept, base + i / 2)]);
-        assert_eq!(Cadence { each: 1, ..Cadence::default() }.tolerance(i), i / 4);
-        assert_eq!(Cadence::default().tolerance(i), i / 4);
-    }
-
-
-    /// TodoVice 67: a pacer stepped through each schedule (N = 1..3, random
-    /// frame times and wake-up lateness under a gap) presents every generated
-    /// picture, in order, then the title's, all before the next title frame;
-    /// a next frame that arrives early lets go only the generated still
-    /// waiting and keeps the title's (drop policy of [`super::early_real`]).
-    #[test]
-    fn fsr_pacer_presents_all_generated_then_the_real_one() {
-        use super::{Duration, Instant, Shown, early_real, schedule};
-        use std::collections::VecDeque;
-        let mut seed = 0x2545_f491_4f6c_dd1du64;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let base = Instant::now();
-        for _ in 0..100_000 {
-            let each = (next() % 3) as u32 + 1;
-            let interval = Duration::from_micros(6_000 + next() % 60_001);
-            let gap = interval / (each + 1);
-            let entered = base + Duration::from_micros(next() % 1_000_000);
-            let mut queue: VecDeque<_> = schedule(entered, interval, each).into();
-            // The next title frame: on time (an interval on) or early.
-            let early = next() % 2 == 0;
-            let arrival = if early {
-                entered + Duration::from_micros(next() % interval.as_micros() as u64)
-            } else {
-                entered + interval
-            };
-            // The pacer: each picture at its time, late by less than half a gap.
-            let mut shown = vec![Shown::Generated(0)];
-            let mut last = entered;
-            while let Some(&(what, at)) = queue.front() {
-                let late = Duration::from_micros(next() % (gap.as_micros() as u64 / 2).max(1));
-                if at + late >= arrival {
-                    break;
-                }
-                assert!(at + late >= last);
-                last = at + late;
-                shown.push(what);
-                queue.pop_front();
-            }
-            let (dropped, due) = early_real(&queue);
-            if queue.is_empty() {
-                // All N generated, in order, then the title's.
-                assert_eq!(shown.len(), each as usize + 1);
-                for (k, s) in shown.iter().enumerate().take(each as usize) {
-                    assert_eq!(*s, Shown::Generated(k));
-                }
-                assert_eq!(*shown.last().unwrap(), Shown::Kept);
-                assert_eq!((dropped, due), (0, None));
-            } else {
-                // Only when the next frame came before the title's was due.
-                let kept_due = entered + interval * each / (each + 1);
-                assert!(early || arrival <= kept_due + gap / 2);
-                assert_eq!(queue.back().unwrap().0, Shown::Kept);
-                assert_eq!(dropped, queue.len() - 1);
-                assert_eq!(due, Some(queue.front().unwrap().1));
-                assert!(!shown.contains(&Shown::Kept));
-            }
-        }
-    }
 
     #[test]
     fn resize_requires_both_owners_before_any_commit() {
@@ -3174,36 +3070,6 @@ mod tests {
     }
 
     #[test]
-    fn pair_deadline_is_relative_to_actual_entry_even_when_present_blocks() {
-        use super::{Cadence, Duration, Instant, Show};
-        let us = Duration::from_micros;
-        let t = Instant::now();
-        for period in [33334, 25000, 16668] {
-            for prep in [0, 6000, 9000] {
-                let mut cadence = Cadence::default();
-                assert_eq!(cadence.arrive(t, true), None);
-                assert!(!cadence.permit(t, false));
-                let entry = t + us(period + prep);
-                assert_eq!(cadence.arrive(t + us(period), true), Some(us(period)));
-                assert!(cadence.permit(entry, false));
-                for block in [0, period / 2, period / 2 + 2000] {
-                    let show = Show::Called { entered: entry, returned: entry + us(block), hr: 0 };
-                    let due = show.due(us(period)).unwrap();
-                    assert_eq!(due - entry, us(period / 2));
-                    if period == 16668 && prep == 9000 { assert_eq!(due - (t + us(period)), us(17334)); }
-                    assert_eq!(due.saturating_duration_since(entry + us(block)), us((period / 2).saturating_sub(block)));
-                    cadence.kept = Some(due);
-                    cadence.paired = true;
-                    assert!(!cadence.permit(due, false));
-                    assert!(!cadence.permit(due + us(period / 2), true));
-                    assert!(cadence.permit(entry + us(period), false));
-                    assert!(!cadence.permit(due + us(period), false));
-                }
-            }
-        }
-    }
-
-    #[test]
     fn pause_focus_and_recovery_reseed_the_estimate() {
         use super::{Cadence, Duration, Instant};
         let mut c = Cadence::default();
@@ -3225,7 +3091,7 @@ mod tests {
 
     #[test]
     fn kept_retries_only_before_a_call_and_never_creates_a_failed_pair() {
-        use super::{Duration, Instant, Show, deliver_kept};
+        use super::{Instant, Show, deliver_kept};
         let t = Instant::now();
         for hr in [-1, 0, 1] {
             let mut calls = 0;
@@ -3234,13 +3100,13 @@ mod tests {
                 Show::Called { entered: t, returned: t, hr }
             });
             assert_eq!(calls, 1);
-            assert_eq!(show.due(Duration::from_millis(20)).is_some(), hr == 0);
+            assert_eq!(matches!(show, Show::Called { hr: 0, .. }), hr == 0);
         }
         for paired in [true, false] {
             let mut calls = 0;
             let show = deliver_kept(paired, || { calls += 1; Show::NotSubmitted });
             assert_eq!(calls, if paired { 2 } else { 1 });
-            assert!(show.due(Duration::from_millis(20)).is_none());
+            assert!(matches!(show, Show::NotSubmitted));
         }
     }
 
