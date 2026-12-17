@@ -89,7 +89,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     A('water_quality', 'Calidad del agua'), A('water_reflection_ssr', 'Reflejos del agua'), A('water_tessellation_quality', 'Olas del agua (teselación)'),
   ] },
   { id: 'pantalla', pestana: 'pantalla', titulo: 'Resolución y pantalla', filas: [
-    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Ilimitado'], ['1', 'Antilag Ultra (G-Sync, auto)'], ['30', '30'], ['40', '40'], ['60', '60'], ['90', '90'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
+    A('resolution', 'Resolución'), A('display_mode', 'Modo de pantalla'), L('fpsLimit', 'Límite de FPS', [['0', 'Ilimitado'], ['30', '30'], ['40', '40'], ['60', '60'], ['90', '90'], ['120', '120'], ['144', '144'], ['165', '165'], ['240', '240']]), A('hdr', 'HDR'),
     L('vsync', 'Sincronización vertical', NS), L('allowTearing', 'Permitir tearing (menos retardo)', SN), A('sync_interval', 'Intervalo de sincronía'),
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
@@ -100,7 +100,7 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal'), A('sharpen_intensity', 'Nitidez del juego'),
   ] },
   { id: 'fg', pestana: 'graficos', titulo: 'Frame generation y anti-lag', filas: [
-    A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (NVIDIA Reflex)'),
+    A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), L('antilagTv', 'Anti-lag', [['off', 'No'], ['reflex', 'NVIDIA Reflex'], ['ultra', 'Antilag Ultra (TodoVice)']]),
     A('frame_warp', 'Reflex 2 Frame Warp'), A('frame_warp_reach', 'Alcance de Frame Warp'), L('useMfgUnlocker', 'Desbloqueo multi-FG (RTX 40)', SN),
   ] },
   { id: 'calidad', titulo: 'Opciones gráficas del juego', filas: [
@@ -169,7 +169,7 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
   { ...grupos.find(g => g.id === 'detalle')!, pestana: 'graficos' as Pestana },
   { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'graficos', filas: [
     A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez del reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
-    A('frame_generator', 'Generador'), A('reflex', 'Anti-lag (Reflex)'),
+    A('frame_generator', 'Generador'), L('antilagTv', 'Anti-lag', [['off', 'No'], ['reflex', 'NVIDIA Reflex'], ['ultra', 'Antilag Ultra (TodoVice)']]),
   ] },
 ]
 
@@ -228,7 +228,9 @@ function aviso(t: string, error = false): void {
 }
 
 const valor = (key: string) => s.valores[key] ?? 'default'
-function lanzamiento(key: string): string { const v = (s.config.launch as unknown as Record<string, unknown>)[key]; return v === null || v === undefined ? '' : String(v) }
+function lanzamiento(key: string): string {
+  if (key === 'antilagTv') return s.config.launch.fpsLimit === 1 ? 'ultra' : valor('reflex') !== 'off' ? 'reflex' : 'off'
+  const v = (s.config.launch as unknown as Record<string, unknown>)[key]; return v === null || v === undefined ? '' : String(v) }
 
 function opcionesSelect(actual: string, opciones: [string, string][]): string {
   return opciones.map(([v, n]) => `<option value="${esc(v)}"${v === actual ? ' selected' : ''}>${esc(n)}</option>`).join('')
@@ -784,6 +786,15 @@ function conectarFilas(): void {
   for (const sel of document.querySelectorAll<HTMLSelectElement>('select[data-lanz]')) {
     sel.onchange = () => {
       const k = sel.dataset.lanz!
+      if (k === 'antilagTv') {
+        // Anti-lag: Reflex (NVIDIA) o nuestro Antilag Ultra (cualquier gráfica); nunca los dos.
+        const ultra = sel.value === 'ultra'
+        if (ultra) s.config.launch.fpsLimit = 1
+        else if (s.config.launch.fpsLimit === 1) s.config.launch.fpsLimit = 0
+        void Promise.all([guardarConfig(), guardarAjustes({ reflex: sel.value === 'reflex' ? 'on' : 'off' })])
+          .then(() => pintar()).catch(e => aviso(String(e), true))
+        return
+      }
       const antes = (s.config.launch as unknown as Record<string, unknown>)[k]
       const v: unknown = k === 'mipBias' ? (sel.value === '' ? null : Number(sel.value))
         : typeof antes === 'boolean' ? sel.value === 'true' : typeof antes === 'number' ? Number(sel.value) : sel.value
