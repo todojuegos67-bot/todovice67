@@ -1443,7 +1443,7 @@ fn runtime_panel(shown: &mut bool, tick: &mut u16) {
     match long {
         Some(secs) => {
             use crate::overlay::{Band, Panel, Row, Span, Tone};
-            const COLUMNS: u16 = 40;
+            const COLUMNS: u16 = 56;
             *tick = tick.wrapping_add(1);
             // Porcentaje y tiempo restante sobre lo que tardó la última vez en este PC
             // (35 s si nunca se midió); si se pasa, la estimación se estira y no llega al 100 % antes de acabar.
@@ -1464,10 +1464,10 @@ fn runtime_panel(shown: &mut bool, tick: &mut u16) {
                 columns: COLUMNS,
                 rows: vec![
                     Row { band: Band::Plain, spans: vec![
-                        Span { column: 0, text: "Compilando FSR 4 (primera vez)".into(), tone: Tone::Text },
+                        Span { column: 0, text: format!("Compilando FSR 4 (primera vez): {pct:.0} %"), tone: Tone::Text },
                         Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                     ] },
-                    Row { band: Band::Meter { parts: vec![(filled, [0x4a, 0xde, 0x80])], mark: None, thick: 4 }, spans: Vec::new() },
+                    Row { band: Band::Meter { parts: vec![(filled, [0x4a, 0xde, 0x80])], mark: None, thick: 10 }, spans: Vec::new() },
                 ],
             });
             if *tick % 4 == 1 {
