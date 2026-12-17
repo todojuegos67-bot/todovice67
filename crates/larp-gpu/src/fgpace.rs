@@ -107,7 +107,7 @@ pub(crate) struct Ritmo {
 
 pub(crate) fn ritmo_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_TV_RITMO").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| std::env::var("LARP_TV_RITMO").is_ok_and(|v| v.trim() == "1"))
 }
 
 impl Ritmo {

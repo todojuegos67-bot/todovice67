@@ -115,7 +115,7 @@ static FRAME: Mutex<Frame> = Mutex::new(Frame { cands: Vec::new(), seen: Vec::ne
 /// Si este fotograma está armado (una carga por draw).
 #[inline]
 pub(crate) fn armed() -> bool {
-    ARMED.load(Relaxed)
+    on() && ARMED.load(Relaxed)
 }
 
 /// Formato de vista de coma flotante para el formato del host (None: no
@@ -380,7 +380,14 @@ fn line() {
 /// después del trabajo del título): mide los candidatos del fotograma
 /// armado y arma el siguiente cada [`ARM_MS`]. Devuelve lo que la lista
 /// debe guardar hasta que corra.
+/// 17/12: apagado por defecto (sus barreras sobre los targets del juego pueden dar glitches); LARP_TV_NAN=1 lo enciende.
+fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_TV_NAN").is_ok_and(|v| v.trim() == "1"))
+}
+
 pub(crate) fn record(device: &ID3D12Device, list: &ID3D12GraphicsCommandList) -> Option<Box<dyn std::any::Any + Send>> {
+    if !on() { return None }
     let now = crate::host::now_ms();
     let mut held = None;
     if ARMED.swap(false, Relaxed) {

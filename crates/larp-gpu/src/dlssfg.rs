@@ -1058,9 +1058,10 @@ fn hudless_at() -> Option<&'static str> {
         // el HUD es Scaleform (shaders F...) y se pinta tras PS_CopyDithering en la imagen final.
         // Por defecto la copia se toma antes del primer shader de Scaleform; =composite: como antes.
         let at = match std::env::var("LARP_HUDLESS_AT").ok().map(|v| v.trim().to_ascii_lowercase()) {
-            Some(v) if v == "composite" => None,
-            Some(v) if !v.is_empty() => Some(v),
-            _ => Some(SCALEFORM.to_string()),
+            Some(v) if v == "scaleform" => Some(SCALEFORM.to_string()),
+            Some(v) if !v.is_empty() && v != "composite" => Some(v),
+            // 17/12: copiar antes de dibujos dentro de la pasada daba glitches; por defecto, como antes.
+            _ => None,
         };
         if let Some(at) = &at {
             tracing::info!(at = %at, "TV_HUD: the picture before the HUD is copied before the first draw named like LARP_HUDLESS_AT");
