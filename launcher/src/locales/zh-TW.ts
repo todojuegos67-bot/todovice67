@@ -1449,6 +1449,7 @@ export default {
   "Upscaler": "超解析度",
   "Upscaler mode": "超解析度模式",
   "Upscaler sharpening": "超解析度銳化",
+  "Sharpening (RCAS/CAS)": "銳化 (RCAS/CAS)",
   "Upscaling & Frame Gen": "超解析與影格生成",
   "Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.": "用 DLSS 對光線追蹤反射和陰影降噪。需要 nvngx_dlssd.dll。遊戲的空間濾鏡在啟動時配置。",
   "Use High performance GPU": "使用高效能 GPU",

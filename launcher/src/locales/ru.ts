@@ -1470,6 +1470,7 @@ export default {
   "Upscaler": "Апскейлер",
   "Upscaler mode": "Режим масштабирования",
   "Upscaler sharpening": "Повышение резкости при масштабировании",
+  "Sharpening (RCAS/CAS)": "Резкость (RCAS/CAS)",
   "Upscaling & Frame Gen": "Апскейлинг и кадры",
   "Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.": "Использует DLSS для подавления шума в отражениях и тенях от трассировки лучей. Требуется nvngx_dlssd.dll. Пространственные фильтры игры настраиваются при запуске.",
   "Use High performance GPU": "Выбрать высокопроизводительную видеокарту",

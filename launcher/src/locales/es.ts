@@ -1234,6 +1234,7 @@ export default {
   "Upscaler": "Reescalado",
   "Upscaler mode": "Modo de reescalado",
   "Upscaler sharpening": "Nitidez del reescalado",
+  "Sharpening (RCAS/CAS)": "Nitidez (RCAS/CAS)",
   "Upscaling & Frame Gen": "Reescalado y generación de fotogramas",
   "Use High performance GPU": "Usar la GPU de alto rendimiento",
   "Use Windows display language": "Usar el idioma de visualización de Windows",

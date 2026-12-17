@@ -1234,6 +1234,7 @@ export default {
   "Upscaler": "Çözünürlük yükseltici",
   "Upscaler mode": "Yükseltici modu",
   "Upscaler sharpening": "Yükseltici keskinleştirmesi",
+  "Sharpening (RCAS/CAS)": "Keskinlik (RCAS/CAS)",
   "Upscaling & Frame Gen": "Çözünürlük yükseltme ve kare oluşturma",
   "Use High performance GPU": "Yüksek performanslı GPU'yu kullan",
   "Use Windows display language": "Windows görüntüleme dilini kullan",

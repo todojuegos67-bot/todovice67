@@ -1452,6 +1452,7 @@ export default {
   "Upscaler": "Mise à l’échelle",
   "Upscaler mode": "Mode de mise à l’échelle",
   "Upscaler sharpening": "Netteté de la mise à l’échelle",
+  "Sharpening (RCAS/CAS)": "Netteté (RCAS/CAS)",
   "Upscaling & Frame Gen": "Mise à l’échelle et génération d’images",
   "Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.": "Utilise DLSS pour débruiter les reflets et ombres en ray tracing. Nécessite nvngx_dlssd.dll. Les filtres spatiaux du jeu sont configurés au démarrage.",
   "Use High performance GPU": "Utiliser le GPU hautes performances",

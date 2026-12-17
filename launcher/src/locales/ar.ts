@@ -1234,6 +1234,7 @@ export default {
   "Upscaler": "تقنية رفع الدقة",
   "Upscaler mode": "وضع رفع الدقة",
   "Upscaler sharpening": "تحسين الحدة عند رفع الدقة",
+  "Sharpening (RCAS/CAS)": "الحدة (RCAS/CAS)",
   "Upscaling & Frame Gen": "رفع الدقة وتوليد الإطارات",
   "Use High performance GPU": "استخدام بطاقة الرسومات عالية الأداء",
   "Use Windows display language": "استخدام لغة عرض Windows",

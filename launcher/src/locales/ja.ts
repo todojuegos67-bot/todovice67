@@ -1183,6 +1183,7 @@ export default {
   "Upscaler": "アップスケーラー",
   "Upscaler mode": "アップスケーラーのモード",
   "Upscaler sharpening": "アップスケーラーのシャープ化",
+  "Sharpening (RCAS/CAS)": "シャープネス (RCAS/CAS)",
   "Upscaling & Frame Gen": "アップスケーリングとフレーム生成",
   "Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.": "DLSS を使って、レイトレーシングによる反射と影のノイズを除去します。nvngx_dlssd.dll が必要です。タイトルの空間フィルターは起動時に設定されます。",
   "Use High performance GPU": "高パフォーマンス GPU を使用",
