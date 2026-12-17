@@ -69,8 +69,11 @@ pub mod ffx;
 pub mod fsr;
 pub mod xess;
 pub mod xefg;
+#[allow(dead_code)] // TodoVice 67: el swap chain de AMD y la capa de HUD, apagados.
 mod fsrfg;
+#[allow(dead_code)]
 mod hudlayer;
+#[allow(dead_code)] // TodoVice 67: nuestro ritmo de FSR FG, apagado (camino de VODKA 0.7.7).
 mod fgpace;
 pub mod capture;
 pub mod console;

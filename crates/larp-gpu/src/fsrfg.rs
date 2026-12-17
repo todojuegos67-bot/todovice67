@@ -131,7 +131,7 @@ struct CameraInfo {
 /// Our own frame generation build (TodoVice 67, SDK 2.0, 3.1.5) knows only the
 /// first preparation description: the second (`_V2`, 3.1.6) came back as an
 /// unknown type, FidelityFX 6, and frame generation turned itself off (16/12).
-fn our_build() -> bool {
+pub(crate) fn our_build() -> bool {
     static OURS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OURS.get_or_init(|| {
         std::env::var("LARP_FSR_PATH").ok().is_some_and(|d| {
@@ -620,25 +620,13 @@ unsafe impl Send for AmdSwapChain {}
 static AMD_SWAP_CHAIN: Mutex<Option<AmdSwapChain>> = Mutex::new(None);
 static AMD_ON: AtomicBool = AtomicBool::new(false);
 
-/// Whether AMD's swap chain is made: on by default when the generator
-/// chosen is FSR's (`LARP_TV_FSR_SWAPCHAIN=0` turns it off,
-/// `LARP_TV_FSR_SWAPCHAIN=1` makes it whatever the generator).
+/// Whether AMD's swap chain is made: never since 17/12 (FSR FG goes
+/// through VODKA 0.7.7's path, `crate::dlssfg`).
 pub(crate) fn swap_chain_asked() -> bool {
-    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let env = *ASKED.get_or_init(|| {
-        std::env::var("LARP_TV_FSR_SWAPCHAIN").ok().and_then(|v| match v.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" => Some(false),
-            "1" | "on" | "true" => Some(true),
-            _ => None,
-        })
-    });
-    // TodoVice 67 (16/12): con la copia sin HUD tomada antes de Scaleform, vuelve el presentador de AMD
-    // (como Demon's Souls) por defecto con FSR; =0 → camino de VODKA con el ritmo de AMD.
-    // 17/12: el swap chain de AMD no llegaba a recibir fotogramas (0 en cada informe); por defecto el
-    // camino de VODKA, que sí genera, con la copia sin HUD antes de Scaleform y el ritmo de AMD.
-    // 17/12 (TV_UICAPA): el único FG suave fue este (DXGI mediana 12,5 ms); vuelve por defecto con
-    // FSR, ahora con el HUD de la capa propia (`crate::tv_uicapa`) registrado como capa de AMD.
-    env.unwrap_or_else(crate::dlssfg::fsr_chosen)
+    // 17/12 (decisión): FSR FG va exactamente por el camino de VODKA 0.7.7
+    // (`crate::dlssfg`), que no sabe presentar en el swap chain de AMD: este
+    // camino queda apagado (compilado, sin uso).
+    false
 }
 
 /// Whether the swap chain the title presents on is AMD's.

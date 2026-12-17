@@ -40,14 +40,15 @@ use mezcla::{FALLOS, Fallo, Mezcla};
 pub(crate) const FORMATO: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 const RENDER_TARGET: u32 = 0x4;
 
-/// `LARP_TV_UICAPA=0`: apagado. Encendido por defecto.
+/// `LARP_TV_UICAPA=1`: encendido. Apagado por defecto desde el 17/12: FSR FG
+/// va por el camino de VODKA 0.7.7 con su manejo del HUD.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !std::env::var("LARP_TV_UICAPA").is_ok_and(|v| v.trim() == "0");
+        let on = std::env::var("LARP_TV_UICAPA").is_ok_and(|v| v.trim() == "1");
         tracing::info!(
             on,
-            "TV_UICAPA: HUD en capa propia con frame generation (LARP_TV_UICAPA=0: apagado)"
+            "TV_UICAPA: HUD en capa propia con frame generation (LARP_TV_UICAPA=1: encendido; apagado por defecto)"
         );
         on
     })
