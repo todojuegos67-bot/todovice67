@@ -2851,7 +2851,7 @@ fn pacer(host: &'static Host) {
 
 /// The report's line (diagnostics builds): what was counted since the last;
 /// inactive owners remain visible until their outstanding work drains.
-#[cfg(feature = "diagnostics")]
+/// TodoVice 67: in every build (host.rs calls it outside diagnostics too).
 pub(crate) fn report(frames: f64) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let seconds = held(&LAST).replace(Instant::now()).map_or(0.0, |last| last.elapsed().as_secs_f64());
