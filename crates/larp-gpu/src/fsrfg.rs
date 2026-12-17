@@ -636,7 +636,9 @@ pub(crate) fn swap_chain_asked() -> bool {
     // (como Demon's Souls) por defecto con FSR; =0 → camino de VODKA con el ritmo de AMD.
     // 17/12: el swap chain de AMD no llegaba a recibir fotogramas (0 en cada informe); por defecto el
     // camino de VODKA, que sí genera, con la copia sin HUD antes de Scaleform y el ritmo de AMD.
-    env.unwrap_or(false)
+    // 17/12 (TV_UICAPA): el único FG suave fue este (DXGI mediana 12,5 ms); vuelve por defecto con
+    // FSR, ahora con el HUD de la capa propia (`crate::tv_uicapa`) registrado como capa de AMD.
+    env.unwrap_or_else(crate::dlssfg::fsr_chosen)
 }
 
 /// Whether the swap chain the title presents on is AMD's.

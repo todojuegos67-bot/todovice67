@@ -1436,6 +1436,67 @@ fn hud_layer_target(p: &mut Presenting, size: [u32; 2], format: DXGI_FORMAT) -> 
     Some(made)
 }
 
+/// TV_UICAPA on AMD's swap chain: the HUD layer `capa` (the title's target's
+/// size; RGBA16F, premultiplied, resting in COMMON) copied into a texture
+/// of ours that rests in [`UI_REST`] (the state it is registered in) and
+/// registered with AMD's swap chain (`crate::fsrfg::register_ui`: premultiplied,
+/// double buffered). False: not registered (the caller keeps it as a plane).
+fn register_capa_amd(host: &Host, p: &mut Presenting, capa: &crate::resource::HostTexture, size: [u32; 2]) -> bool {
+    static MADE: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
+    let (desc, _) = describe(&capa.texture);
+    if desc.Width != u64::from(size[0]) || desc.Height != size[1] {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                capa = format_args!("{}x{}", desc.Width, desc.Height),
+                picture = format_args!("{}x{}", size[0], size[1]),
+                "TV_UICAPA: la capa no es del tamaño de la imagen; con AMD va como plano (dicho una vez)"
+            );
+        }
+        return false;
+    }
+    let ui = {
+        let mut made = held(&MADE);
+        let fits = made.as_ref().is_some_and(|t| {
+            let (d, _) = describe(t);
+            d.Width == desc.Width && d.Height == desc.Height && d.Format == desc.Format
+        });
+        if !fits {
+            let want = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Alignment: 0,
+                Width: desc.Width,
+                Height: desc.Height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: desc.Format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Layout: Default::default(),
+                Flags: D3D12_RESOURCE_FLAG_NONE,
+            };
+            let Some(t) = texture(&want, UI_REST) else { return false };
+            if let Some(old) = made.replace(t) {
+                crate::fsrfg::register_ui(None);
+                p.retire(Box::new(old));
+            }
+        }
+        let Some(t) = made.clone() else { return false };
+        t
+    };
+    let source = capa.texture.clone();
+    let copied = p.run(host, |list| {
+        // SAFETY: an open list of ours; the layer rests in COMMON between
+        // the title's lists (promoted to a copy's read here); ours in UI_REST, left there.
+        unsafe {
+            list.ResourceBarrier(&[transition(&ui, UI_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.CopyResource(&ui, &source);
+            list.ResourceBarrier(&[transition(&ui, D3D12_RESOURCE_STATE_COPY_DEST, UI_REST)]);
+        }
+    });
+    p.retire(Box::new((ui.clone(), source)));
+    copied && crate::fsrfg::register_ui(Some(&ui))
+}
+
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
 pub(crate) struct XefgInputs {
     pub(crate) depth: ID3D12Resource,
@@ -2265,6 +2326,9 @@ pub(crate) fn present(
         // context was not given.
         if let Some(feature) = p.feature.as_ref() {
             feature.context.pause_swap_chain();
+            // TV_UICAPA: the caller lays the HUD layer over this frame
+            // itself; AMD must not composite it a second time.
+            crate::fsrfg::register_ui(None);
         }
         p.pace.reset();
         p.anew = true;
@@ -2317,6 +2381,35 @@ pub(crate) fn present(
     }
     // TodoVice 67: AMD's swap chain generates into its own pictures.
     let amd = crate::fsrfg::is_amd_swap_chain(&p.swap_chain);
+    // TodoVice 67 (TV_UICAPA): on AMD's swap chain the HUD drawn into its
+    // own layer (`crate::tv_uicapa`) is copied into a texture of ours and
+    // registered with AMD, which composites it over the real and the
+    // generated frames; the picture given (the title's target) has no HUD.
+    // Refused: the layer stays a plane over the back buffer and nothing is
+    // generated to this frame (the HUD would move with the scene).
+    let capa_amd = amd && crate::tv_uicapa::on() && !crate::hdr::hdr_active();
+    let mut capa_registrada = false;
+    let sin_capa: Vec<Over>;
+    let over: &[Over] = match capa_amd.then(|| over.iter().position(|o| crate::tv_uicapa::es_capa(o.0))).flatten() {
+        Some(i) => {
+            let capa = over[i].0;
+            capa_registrada = register_capa_amd(host, &mut *p, capa, size);
+            if capa_registrada {
+                sin_capa = over.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, o)| *o).collect();
+                &sin_capa
+            } else {
+                over
+            }
+        }
+        None => {
+            if capa_amd {
+                // No HUD this frame (nothing drawn into the layer).
+                crate::fsrfg::register_ui(None);
+            }
+            over
+        }
+    };
+    let capa_horneada = capa_amd && !capa_registrada && over.iter().any(|o| crate::tv_uicapa::es_capa(o.0));
     let Some(pictures) = p.pictures_for(size, format, if amd { 0 } else { each as usize }, over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
@@ -2338,7 +2431,8 @@ pub(crate) fn present(
     let mut fitted: Option<Arc<HudlessCopy>> = None;
     // TodoVice 67: on AMD's swap chain the HUD goes as a layer of its own
     // (`crate::hudlayer`): drawn here, registered before the Present.
-    let layer_wanted = amd && crate::hudlayer::wanted();
+    // The old difference layer only without TV_UICAPA.
+    let layer_wanted = amd && !capa_amd && crate::hudlayer::wanted();
     if layer_wanted && composite.is_none() {
         // TodoVice 67: no HUD-less copy this frame (the composite was not
         // caught): its picture has the HUD in it and AMD's swap chain would
@@ -2548,8 +2642,17 @@ pub(crate) fn present(
                 });
             }
         }
-        if !registered {
+        if !registered && !capa_amd {
             crate::fsrfg::register_ui(None);
+        }
+        if capa_horneada {
+            // TV_UICAPA: AMD refused the layer; it is a plane over the back
+            // buffer this frame: nothing generated to it.
+            if let Some(feature) = feature.as_ref() {
+                feature.context.pause_swap_chain();
+            }
+            p.anew = true;
+            p.earlier = None;
         }
         if layer_wanted {
             if registered {
@@ -2572,6 +2675,7 @@ pub(crate) fn present(
         p.show(host, Shown::Kept);
         crate::fsrfg::sample_shown(&p.swap_chain);
         AMD_PRESENTS.fetch_add(1, Relaxed);
+        crate::tv_uicapa::nota_amd(!capa_horneada, capa_registrada);
         return true;
     }
     // The first generated frame now; the others and the title's own at

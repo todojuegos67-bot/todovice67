@@ -407,16 +407,31 @@ pub(crate) fn al_presentar() -> Option<Arc<crate::resource::HostTexture>> {
 }
 
 /// Tras crear/encontrar la cadena de intercambio: si los dibujos que vienen
-/// se desvían. Solo con generación de fotogramas nuestra (FSR por nuestro
-/// ritmo) o DLSS-G; no en la cadena de AMD (lleva su propia capa), ni XeFG,
-/// ni HDR (los planos convierten la interfaz SDR a PQ).
-pub(crate) fn armar(amd_swap_chain: bool) {
+/// se desvían. Con generación de fotogramas (FSR por nuestro ritmo, la
+/// cadena de AMD o DLSS-G); no con XeFG ni HDR (los planos convierten la
+/// interfaz SDR a PQ).
+pub(crate) fn armar(_amd_swap_chain: bool) {
+    // 17/12: también en la cadena de AMD (la capa se registra con AMD, `crate::dlssfg`).
     let on = on()
         && crate::dlssfg::generated_each() > 0
-        && !amd_swap_chain
         && !crate::xefg::presents()
         && !crate::hdr::hdr_active();
     ARMED.store(on, Relaxed);
+}
+
+/// Si `t` es la capa (el plano que `al_presentar` añadió).
+pub(crate) fn es_capa(t: &crate::resource::HostTexture) -> bool {
+    estado().capa.as_ref().is_some_and(|c| std::ptr::eq(Arc::as_ptr(&c.tex), t))
+}
+
+static AMD_DADOS: AtomicU64 = AtomicU64::new(0);
+static AMD_REGISTRADA: AtomicU64 = AtomicU64::new(0);
+
+/// Un fotograma del juego por la cadena de AMD: `dado` con generación,
+/// `registrada` la capa del HUD registrada con AMD.
+pub(crate) fn nota_amd(dado: bool, registrada: bool) {
+    AMD_DADOS.fetch_add(u64::from(dado), Relaxed);
+    AMD_REGISTRADA.fetch_add(u64::from(registrada), Relaxed);
 }
 
 fn informe() {
@@ -441,6 +456,10 @@ fn informe() {
             (n != 0).then(|| format!("{}={n}", Fallo::de(i).nombre()))
         })
         .collect();
+    let (dados, registrada) = (AMD_DADOS.swap(0, Relaxed), AMD_REGISTRADA.swap(0, Relaxed));
+    if crate::fsrfg::amd_swap_chain_on() {
+        tracing::info!("FSR FG AMD swapchain: {dados} frames given, UI layer registered {registrada}");
+    }
     if desviados == 0 && fallos.is_empty() {
         return;
     }
