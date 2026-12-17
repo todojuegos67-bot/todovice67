@@ -37,6 +37,7 @@ mod hostmem;
 mod tv_vram_medida;
 mod tv_parpadeo;
 mod tv_esperas;
+pub mod tv_weave;
 mod tv_nan;
 mod tv_uicapa;
 mod poolheap;

@@ -7201,6 +7201,39 @@ pub(crate) fn settle_for_fence() {
     settle_now(WHY_FENCE);
 }
 
+/// TV_WEAVE ([`crate::tv_weave`], `LARP_TV_WEAVE=1`): [`settle_for_fence`]
+/// que solo espera hasta que el fence `value_of` llegue a `wanted` (o hasta
+/// que todo haya aterrizado, como siempre). Mismo cerrojo de envíos, mismo
+/// motivo y mismas cuentas que [`settle_now`]; el título, al volver, sigue
+/// esperando en el fence como antes.
+pub(crate) fn settle_for_fence_to(value_of: &std::sync::atomic::AtomicU64, wanted: u64) {
+    if !late() {
+        return;
+    }
+    let Some(host) = HOST.get().and_then(|h| h.as_ref().ok()) else {
+        return;
+    };
+    let locking = crate::submitzones::within(crate::submitzones::Kind::Lock);
+    let submitted = host.submitted.lock().unwrap_or_else(|e| e.into_inner());
+    drop(locking);
+    let _zone = larp_tracy::zone!("settle: until the fence's value (TV_WEAVE)");
+    let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::RelayWait);
+    let t0 = std::time::Instant::now();
+    relay_wait(WHY_FENCE, |line| {
+        crate::tv_weave::targeted_done(line.line.is_empty() && !line.settling, value_of.load(Ordering::Acquire), wanted)
+    });
+    let us = t0.elapsed().as_micros() as u64;
+    let line = line();
+    let drained = line.line.is_empty() && !line.settling;
+    let (left, last) = line.line.iter().fold((0u64, 0u64), |(n, l), item| match item {
+        Late::Run(f) => (n + 1, l.max(f.number)),
+        _ => (n, l),
+    });
+    drop(line);
+    drop(submitted);
+    crate::tv_weave::fence_wait(us, !drained, left, last);
+}
+
 /// Since the last frame-rate line, with [`late`]: the most host lists
 /// waiting in [`Line::landed`] at once, and the longest time in
 /// microseconds from a flight's landing to the reset of its lists.
@@ -10648,6 +10681,9 @@ impl Host {
         if last > 0 {
             FINISHED.store(last, Ordering::Release);
             presents_landed(last);
+            if crate::tv_weave::on() {
+                crate::tv_weave::landed(last);
+            }
         }
         self.log_messages();
         {
@@ -16081,6 +16117,7 @@ impl Meter {
         crate::tv_vram_medida::second();
         crate::tv_parpadeo::second();
         crate::tv_esperas::second(frames);
+        crate::tv_weave::second(frames);
         crate::heaps::second();
         crate::heapfeed::line(frames);
         crate::shadow::object_direct_line(frames);

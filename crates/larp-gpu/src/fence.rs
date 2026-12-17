@@ -339,7 +339,14 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
             // them without holding `fence.waiters` before blocking.
             if crate::host::late() {
                 crate::submitahead::drain(crate::submitahead::Drain::Fence);
-                crate::tv_esperas::with_fence_target(&fence.value, value, crate::host::settle_for_fence);
+                if crate::tv_weave::on() {
+                    // TV_WEAVE: solo hasta el valor pedido (si no, todo).
+                    crate::tv_esperas::with_fence_target(&fence.value, value, || {
+                        crate::host::settle_for_fence_to(&fence.value, value);
+                    });
+                } else {
+                    crate::tv_esperas::with_fence_target(&fence.value, value, crate::host::settle_for_fence);
+                }
             }
         });
     }

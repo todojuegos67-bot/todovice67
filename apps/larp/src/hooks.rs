@@ -3386,7 +3386,8 @@ pub mod poll_wait {
     }
 
     fn enabled() -> bool {
-        std::env::var("LARP_TV_POLLWAIT").is_ok_and(|s| matches!(s.trim(), "1" | "on" | "true"))
+        // TV_WEAVE (`LARP_TV_WEAVE=1`) también lo enciende.
+        std::env::var("LARP_TV_POLLWAIT").is_ok_and(|s| matches!(s.trim(), "1" | "on" | "true")) || larp_gpu::tv_weave::on()
     }
 
     fn measure() -> bool {
@@ -3507,6 +3508,7 @@ pub mod poll_wait {
         };
         let fast_ms = fast_us as f64 / 1000.0;
         let saved = (fast as f64 * sleep_mean_ms - fast_ms).max(0.0) / secs;
+        larp_gpu::tv_weave::poll(fast, slow, (saved * secs * 1000.0) as u64);
         tracing::info!(
             "TV_ESPERAS: sleep1 n={n} media={mean_ms:.3} ms max={:.2} ms total={:.1} ms/s | pollwait=on llamadas={polls} rapidas={fast} \
              ({:.3} ms de media) fallbacks_sleep={slow} ahorro_est={saved:.1} ms/s (con sleep medio {sleep_mean_ms:.3} ms)",
