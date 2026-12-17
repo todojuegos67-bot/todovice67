@@ -56,7 +56,7 @@ function gruposGraficos(): Fila[] { return gruposGraf.map(g => G(g.key, g.nombre
 const modoF1 = location.hash === '#f1'
 const ingles = !(navigator.language || 'es').toLowerCase().startsWith('es')
 const EN: Record<string, string> = {
-  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'Trucos': 'Cheats', 'Invencible': 'Invincible', 'Dinero +250.000': 'Money +250,000', 'Trucos con ViceMenu (F4 abre su menú completo).': 'Cheats via ViceMenu (F4 opens its full menu).', 'Todas las armas': 'All weapons', 'Vehículo delante': 'Vehicle in front', 'Crear': 'Spawn', 'Dar': 'Give', 'En pruebas: los trucos aún no actúan en el juego.': 'Testing: cheats do not affect the game yet.', 'Truco enviado: ': 'Cheat sent: ', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
+  'Salir del juego': 'Quit game', 'Texturas': 'Textures', 'Sombras': 'Shadows', 'Iluminación': 'Lighting', 'Reflejos': 'Reflections', 'Niebla y volumétricos': 'Fog and volumetrics', 'Agua': 'Water', 'Vegetación y detalle': 'Vegetation and detail', 'Distancia y población': 'Distance and population', 'Ray tracing': 'Ray tracing', 'Preset': 'Preset', 'aplicado': 'applied', 'Nitidez del reescalador': 'Upscaler sharpness', 'Nitidez (RCAS/CAS)': 'Sharpness (RCAS/CAS)', 'Pulsa otra vez para salir del juego': 'Press again to quit the game', 'Mando': 'Controller', 'Trucos': 'Cheats', 'Invencible': 'Invincible', 'Dinero +250.000': 'Money +250,000', 'Trucos con ViceMenu (F4 abre su menú completo).': 'Cheats via ViceMenu (F4 opens its full menu).', 'Todas las armas': 'All weapons', 'Vehículo delante': 'Vehicle in front', 'Crear': 'Spawn', 'Dar': 'Give', 'En pruebas: los trucos aún no actúan en el juego.': 'Testing: cheats do not affect the game yet.', 'Truco enviado: ': 'Cheat sent: ', 'mover': 'move', 'pestañas': 'tabs', 'cerrar': 'close',
   'Calidad gráfica': 'Graphics quality', 'Pantalla': 'Display', 'Gráficos': 'Graphics', 'Teclado y ratón': 'Keyboard and mouse',
   'Reescalado y frame generation': 'Upscaling and frame generation', 'Preset gráfico': 'Graphics preset', 'Ultra (PC)': 'Ultra (PC)', 'Perfil base': 'Base profile', 'Calidad PC': 'PC quality',
   'Series S (ligero)': 'Series S (light)', 'Series X (calidad)': 'Series X (quality)', 'Personalizado': 'Custom', 'Bajo': 'Low', 'Medio': 'Medium',
@@ -94,10 +94,10 @@ const grupos: { id: string; titulo: string; filas: Fila[]; pestana?: Pestana }[]
     L('ultrawide', 'Ultrapanorámico', NS), A('gamma', 'Gamma'),
   ] },
   { id: 'reescalado', pestana: 'graficos', titulo: 'Reescalado y nitidez', filas: [
-    A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
+    A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez (RCAS/CAS)'), A('upscaler_mode', 'Calidad del reescalador'), A('upscaler_sharpener', 'Tipo de nitidez DLSS'),
     L('dlssPreset', 'Modelo de DLSS', [['default', 'Predeterminado (K)'], ['M', 'M'], ['L', 'L'], ['K', 'K']]),
     A('ray_reconstruction', 'Ray Reconstruction'), A('neural_rendering', 'Neural Rendering (DLSS 5)'), A('neural_rendering_scale', 'Resolución de Neural Rendering'),
-    A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal'), A('sharpen_intensity', 'Nitidez del juego'),
+    A('scaling_mode', 'Escala de render del juego'), A('taa', 'Antialiasing temporal')
   ] },
   { id: 'fg', pestana: 'graficos', titulo: 'Frame generation y anti-lag', filas: [
     A('frame_generation', 'Frame generation'), A('frame_generator', 'Generador'), L('antilagTv', 'Anti-lag', [['off', 'No'], ['reflex', 'NVIDIA Reflex'], ['ultra', 'Antilag Ultra (TodoVice)']]),
@@ -168,7 +168,7 @@ const gruposF1: { id: string; titulo: string; filas: Fila[]; pestana: Pestana }[
   ] },
   { ...grupos.find(g => g.id === 'detalle')!, pestana: 'graficos' as Pestana },
   { id: 'f1-pant', titulo: 'Reescalado y frame generation', pestana: 'graficos', filas: [
-    A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez del reescalador'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
+    A('upscaler', 'Reescalador'), A('upscaler_sharpening', 'Nitidez (RCAS/CAS)'), A('upscaler_mode', 'Calidad del reescalador'), A('frame_generation', 'Frame generation'),
     A('frame_generator', 'Generador'), L('antilagTv', 'Anti-lag', [['off', 'No'], ['reflex', 'NVIDIA Reflex'], ['ultra', 'Antilag Ultra (TodoVice)']]),
   ] },
 ]

@@ -5,7 +5,7 @@
 //! DLSS's output using either **AMD FidelityFX RCAS** (default, with
 //! anti-ringing + denoise) or **AMD FidelityFX CAS** (contrast-adaptive
 //! micro-contrast), selectable live via [`ask_mode`]. With the title's own
-//! upscaler nothing is sharpened.
+//! upscaler (native) the finished picture is sharpened at present ([`native`]).
 //!
 //! # HDR-safe math (`SHARPEN_HDR`)
 //!
@@ -767,6 +767,182 @@ impl Pass {
     }
 }
 
+/// TV_NITIDEZ: sharpening at native (no layer upscaler answered this
+/// frame: the title's own / native, or XeSS): given up for the run (said once).
+static NATIVE_OFF: OnceLock<String> = OnceLock::new();
+/// TV_NITIDEZ: our sharpened copies of the presented picture, a few in
+/// flight at most; one is reused only once nothing else holds it.
+static NATIVE: Mutex<Vec<std::sync::Arc<crate::resource::HostTexture>>> = Mutex::new(Vec::new());
+const NATIVE_SLOTS: usize = 4;
+static NATIVE_PASSES: AtomicU64 = AtomicU64::new(0);
+
+fn native_off(why: String) {
+    if NATIVE_OFF.set(why.clone()).is_ok() {
+        tracing::warn!("TV_NITIDEZ: nitidez en nativo desactivada para esta partida: {why}");
+    }
+}
+
+/// TV_NITIDEZ: whether the presented picture is sharpened here: a strength
+/// is asked and no layer upscaler sharpens it (DLSS evaluated in the last
+/// frames: RCAS/CAS on its output; FSR: its own RCAS).
+pub(crate) fn native_wanted() -> bool {
+    if strength() <= 0.0 || NATIVE_OFF.get().is_some() || GIVEN_UP.get().is_some() {
+        return false;
+    }
+    match crate::dlss::upscaler() {
+        crate::dlss::FSR => false,
+        crate::dlss::DLSS => {
+            let last = LAST_DLSS.load(Relaxed);
+            last == 0 || crate::frame::current().saturating_sub(last) > 4
+        }
+        _ => true,
+    }
+}
+
+/// The typed format a shader views (and stores) a picture of `format` in:
+/// typeless and sRGB 8-bit pictures as their UNORM (sharpened in the
+/// encoded space, as presented).
+fn native_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
+    match format.0 {
+        27 | 29 => DXGI_FORMAT(28),
+        90 | 91 => DXGI_FORMAT(87),
+        23 => DXGI_FORMAT(24),
+        9 => DXGI_FORMAT(10),
+        _ => format,
+    }
+}
+
+/// TV_NITIDEZ: on `list` (a closed-after list of the layer's own, run
+/// before the present's), RCAS or CAS reads the finished picture `shown`
+/// and writes a copy of ours, which is presented instead. The title's own
+/// texture is not written (its history stays as it drew it), no copy is
+/// made, and nothing is recorded inside the title's lists or render passes.
+/// The interface drawn into the picture is sharpened with it.
+pub(crate) fn native(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    shown: &crate::resource::HostTexture,
+) -> Option<std::sync::Arc<crate::resource::HostTexture>> {
+    if !native_wanted() {
+        return None;
+    }
+    let strength = strength();
+    let mode = mode();
+    // SAFETY: a live resource.
+    let desc = unsafe { shown.texture.GetDesc() };
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 {
+        native_off(format!("la imagen no es una textura 2D simple ({desc:?})"));
+        return None;
+    }
+    let format = native_format(desc.Format);
+    if !usable(device, format) {
+        native_off(format!("el formato {} no admite lectura y escritura en shaders aqui", format.0));
+        return None;
+    }
+    // Linear float pictures take the HDR-safe math; encoded ones (8/10-bit, PQ) the SDR one.
+    let hdr = format.0 == 10 || format.0 == 2;
+    let pass = pass(device)?;
+    let pipeline = pass.pipeline(device, mode, hdr)?;
+    let made_for = D3D12_RESOURCE_DESC {
+        MipLevels: 1,
+        Alignment: 0,
+        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        Format: format,
+        ..desc
+    };
+    let out = {
+        let mut pool = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let fits = |t: &std::sync::Arc<crate::resource::HostTexture>| {
+            // SAFETY: a live resource.
+            let d = unsafe { t.texture.GetDesc() };
+            (d.Width, d.Height, d.Format) == (made_for.Width, made_for.Height, made_for.Format)
+        };
+        // Free ones of another size or format go.
+        pool.retain(|t| std::sync::Arc::strong_count(t) > 1 || fits(t));
+        let free = pool.iter().position(|t| std::sync::Arc::strong_count(t) == 1 && fits(t));
+        match free {
+            Some(i) => pool[i].clone(),
+            None if pool.len() < NATIVE_SLOTS => {
+                let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+                let mut made: Option<ID3D12Resource> = None;
+                // SAFETY: plain creation of a texture.
+                let result = unsafe {
+                    device.CreateCommittedResource(
+                        &heap,
+                        D3D12_HEAP_FLAG_NONE,
+                        &made_for,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        None,
+                        &mut made,
+                    )
+                };
+                let made = match (result, made) {
+                    (Ok(()), Some(t)) => t,
+                    (result, _) => {
+                        native_off(format!("no se pudo crear su textura ({}x{}, formato {}: {result:?})", desc.Width, desc.Height, format.0));
+                        return None;
+                    }
+                };
+                crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &made);
+                MADE.fetch_add(1, Relaxed);
+                let t = std::sync::Arc::new(crate::resource::HostTexture::own(made, D3D12_RESOURCE_STATE_COMMON.0 as u32));
+                pool.push(t.clone());
+                t
+            }
+            // All still held by lists not yet reused: the next in turn (our
+            // lists run in order on the graphics queue, before the present's).
+            None => {
+                let fitting: Vec<_> = pool.iter().filter(|&t| fits(t)).cloned().collect();
+                if fitting.is_empty() {
+                    return None;
+                }
+                fitting[(NATIVE_PASSES.load(Relaxed) as usize) % fitting.len()].clone()
+            }
+        }
+    };
+    let (width, height) = (desc.Width as u32, desc.Height);
+    let params = Params { width, height, strength, _pad: 0 };
+    let slot = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
+    let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
+    // SAFETY: an open list of ours; the title's picture bracketed to where a
+    // shader reads it; ours from its rest to a UAV and back; slots of our
+    // ring; heap, root signature and pipeline live for the process.
+    unsafe {
+        crate::barriers::record_textures(list, &read);
+        list.ResourceBarrier(&[crate::host::transition(
+            &out.texture,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        )]);
+        pass.dispatch(
+            device, list, pipeline, &shown.texture, &out.texture, format, slot, &params,
+            #[cfg(feature = "replay")]
+            None,
+        );
+        list.ResourceBarrier(&[crate::host::transition(
+            &out.texture,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COMMON,
+        )]);
+        crate::barriers::record_textures(list, &unread);
+    }
+    NATIVE_PASSES.fetch_add(1, Relaxed);
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        let tag = match mode {
+            Mode::Rcas => "RCAS",
+            Mode::Cas => "CAS",
+        };
+        tracing::info!(
+            size = format_args!("{width}x{height}"),
+            format = format.0,
+            "TV_NITIDEZ: nativo, {tag} fuerza {strength:.2} en el present (imagen final, antes de mostrarla; el HUD tambien)"
+        );
+    }
+    Some(out)
+}
+
 /// For the settings menu: which sharpener runs, or why none.
 pub fn status() -> String {
     if strength() <= 0.0 {
@@ -782,7 +958,8 @@ pub fn status() -> String {
         }
         crate::dlss::DLSS => format!("{} on DLSS's picture.", mode().label()),
         crate::dlss::FSR => "FSR's own sharpening (RCAS).".to_owned(),
-        _ => "The title's own upscaler is not sharpened.".to_owned(),
+        _ if NATIVE_PASSES.load(Relaxed) != 0 => format!("{} on the final picture (native).", mode().label()),
+        _ => "The final picture is sharpened at present (native).".to_owned(),
     }
 }
 

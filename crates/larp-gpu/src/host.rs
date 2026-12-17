@@ -15646,6 +15646,9 @@ struct Presenter {
     /// present in the air, and the submission it last flew as (it is used
     /// again once that one has finished).
     ahead: Vec<(HostList, u64)>,
+    /// TV_NITIDEZ: lists of ours that sharpen the picture at native
+    /// (`crate::sharpen::native`), each with the submission it last flew as.
+    nitidez: Vec<(HostList, u64)>,
     hwnd: HWND,
     meter: Meter,
 }
@@ -16434,6 +16437,12 @@ impl Host {
         // Select one scene for generation, both warp paths, readbacks and direct
         // presentation. The title keeps its unmodified image and temporal history.
         let enhanced = crate::dlss::nr::present(self, shown, size, format);
+        // TV_NITIDEZ: at native (no layer upscaler sharpened it), RCAS/CAS on
+        // the finished picture into a texture of ours, presented instead.
+        let enhanced = match enhanced {
+            Some(e) => Some(e),
+            None => self.nitidez(p, shown),
+        };
         let shown = enhanced.as_deref().unwrap_or(shown);
         let texture = &shown.texture;
         // Frame generation shows the frame itself, behind the frames it
@@ -16622,6 +16631,42 @@ impl Host {
         }
     }
 
+    /// TV_NITIDEZ: the picture sharpened by `crate::sharpen::native` on a
+    /// list of ours sent before the present's (same queue: it runs first),
+    /// or `None` when it does not run.
+    fn nitidez(&self, p: &mut Presenter, shown: &crate::resource::HostTexture) -> Option<std::sync::Arc<crate::resource::HostTexture>> {
+        if !crate::sharpen::native_wanted() {
+            return None;
+        }
+        let finished = FINISHED.load(Ordering::Acquire);
+        let index = match p.nitidez.iter().position(|(_, flown)| *flown <= finished) {
+            Some(i) => i,
+            None if p.nitidez.len() < 4 => {
+                let list = self.new_list().ok()?;
+                list.close();
+                p.nitidez.push((list, 0));
+                p.nitidez.len() - 1
+            }
+            None => return None,
+        };
+        let own = &p.nitidez[index].0;
+        own.reset();
+        own.note_gpu_work();
+        crate::cardzones::layer(&own.list, false, "layer: TV_NITIDEZ native sharpening");
+        let out = crate::sharpen::native(&self.device, &own.list, shown);
+        // (Not held here: our pool keeps it; the present's list holds it.)
+        crate::cardzones::layer_close(&own.list);
+        own.close();
+        let flown = if late() {
+            self.execute_own(own)
+        } else {
+            self.execute(&[own]);
+            0
+        };
+        p.nitidez[index].1 = flown;
+        out
+    }
+
     /// Graphics queue timestamp frequency in Hz for GPU timing passes (`framewarp`).
     pub(crate) fn graphics_timestamp_frequency(&self) -> Option<u64> {
         // SAFETY: live graphics command queue.
@@ -16785,6 +16830,7 @@ impl Host {
                 format,
                 copy,
                 ahead: Vec::new(),
+                nitidez: Vec::new(),
                 hwnd,
                 meter: Meter::new(),
             })
