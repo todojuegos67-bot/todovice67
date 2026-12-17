@@ -10624,7 +10624,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             let recorded =
                 self.record_before(list, false, || format!("draw {count}x{instances} from {from} instance {first_instance}"));
-            self.hud_before(list);
+            let ui = self.hud_before(list);
             list.note_gpu_work();
             // SAFETY: an open list with everything set.
             unsafe {
@@ -10635,6 +10635,9 @@ impl State {
             crate::passrec::after(list, recorded);
             #[cfg(feature = "diagnostics")]
             self.cells_after(list, cells);
+            if ui {
+                self.ui_after(list);
+            }
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
@@ -10653,8 +10656,32 @@ impl State {
     /// TodoVice 67: before a draw into a colour target: the picture before
     /// the HUD is copied right before the first interface draw over the
     /// composite's target (`crate::dlssfg::before_draw`).
+    /// TV_UICAPA (`crate::tv_uicapa`): with frame generation an interface
+    /// draw over the final target goes into the HUD layer instead; `true`
+    /// when it does, and [`State::ui_after`] binds the title's targets and
+    /// pipeline again after the draw.
     #[inline]
-    fn hud_before(&self, list: &HostList) {
+    fn hud_before(&mut self, list: &HostList) -> bool {
+        if crate::tv_uicapa::armed() {
+            let Some(&target) = self.targets.first() else { return false };
+            let depth_view = self.depth_view;
+            return crate::tv_uicapa::desviar(
+                list,
+                target as This,
+                crate::pipeline::tv_id(self.pipeline as This),
+                self.pipeline as This,
+                self.host_pipeline,
+                self.targets.len(),
+                || match depth_view {
+                    None => Some(None),
+                    Some(record) => {
+                        let host = crate::host::host()?;
+                        let texture = crate::resource::host_resource(record.resource)?;
+                        Some(Some(host.dsv(texture, record.depth_desc().as_ref())))
+                    }
+                },
+            );
+        }
         if let Some(&target) = self.targets.first() {
             crate::dlssfg::before_draw(
                 list,
@@ -10663,11 +10690,23 @@ impl State {
                 crate::pipeline::composite(self.pipeline as This),
             );
         }
+        false
+    }
+
+    /// After a draw into the HUD layer: the title's targets and pipeline
+    /// bound again (the pipeline at the next bind).
+    fn ui_after(&mut self, list: &HostList) {
+        self.targets_viewed(list);
+        self.host_pipeline = 0;
     }
 
     /// After a draw of the composite: its target copied (`crate::dlssfg::composite_drawn`).
     #[inline]
     fn composite_drawn(&self, list: &HostList) {
+        // TV_UICAPA: the HUD goes into its own layer; no copy mid-pass.
+        if crate::tv_uicapa::armed() {
+            return;
+        }
         let rank = crate::pipeline::composite(self.pipeline as This);
         if rank == 0 {
             return;
@@ -10844,7 +10883,7 @@ impl State {
             let recorded = self.record_before(list, false, || {
                 format!("indexed {indices}x{instances} from {first} base {base} instance {first_instance}")
             });
-            self.hud_before(list);
+            let ui = self.hud_before(list);
             list.note_gpu_work();
             // SAFETY: an open list with everything set.
             unsafe {
@@ -10864,6 +10903,9 @@ impl State {
             crate::passrec::after(list, recorded);
             #[cfg(feature = "diagnostics")]
             self.cells_after(list, cells);
+            if ui {
+                self.ui_after(list);
+            }
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();

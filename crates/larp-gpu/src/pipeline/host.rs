@@ -906,6 +906,9 @@ pub(crate) struct HostPipeline {
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
     /// Precomputed `(root_param, dword_index)` for `USER_GROUP_BASE` on compute pipelines.
     pub(crate) group_base: Option<(u32, u32)>,
+    /// TV_UICAPA: for an interface pipeline, its variant that draws into the
+    /// HUD layer (`crate::tv_uicapa::variante`), or why there is none.
+    pub(crate) ui: Option<Result<ID3D12PipelineState, crate::tv_uicapa::mezcla::Fallo>>,
 }
 
 /// The sun-tile depth pass and classifier can misclassify whole 16x16 tiles
@@ -1646,6 +1649,7 @@ impl HostPipeline {
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
                 group_base,
+                ui: None,
             });
         }
         let Some(g) = g else {
@@ -1713,6 +1717,7 @@ impl HostPipeline {
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
                 group_base: None,
+                ui: None,
             });
         }
 
@@ -1827,6 +1832,16 @@ impl HostPipeline {
             Err(e) => return rejected("graphics", e),
         };
         tracing::trace!(?shaders, "host pipeline: made");
+        // TV_UICAPA: an interface pipeline also gets its HUD-layer variant
+        // (same description, the layer's format and blend).
+        let ui = if quad {
+            None
+        } else {
+            let id = crate::tv_parpadeo::intern(
+                shaders.iter().find(|s| s.stage == "pixel").and_then(|s| crate::cullfirst::program_name(&s.container)),
+            );
+            crate::tv_uicapa::variante(id, &desc, |d| make(d, &format!("{blob}-tvuicapa")))
+        };
         crate::host::name(&pso, || format!("{shaders:?}"));
         tracing::trace!(
             ?shaders,
@@ -1866,6 +1881,7 @@ impl HostPipeline {
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
             group_base: None,
+            ui,
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {
