@@ -2242,6 +2242,8 @@ pub(crate) fn present(
 ) -> bool {
     // Taken at every present, so a copy is never given to a later one.
     let composite = take_hudless(size, format);
+    // VODKA 0.7.7 (#2918): Frame Warp's direct-queue timing is harvested here.
+    crate::framewarp::finish_direct(host);
     if crate::xefg::presents() {
         // Intel's swap chain generates (`crate::xefg`): one generator at a time.
         return false;
