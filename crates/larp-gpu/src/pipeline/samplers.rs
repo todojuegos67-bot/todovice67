@@ -78,6 +78,73 @@ struct Made {
 // SAFETY: D3D12 objects are free-threaded; these are only held.
 unsafe impl Send for Made {}
 
+/// TV_SAMPLERS: a static sampler with `LARP_ANISO` and a fixed
+/// `LARP_MIP_BIAS` (`crate::sampler::upgrade_host`,
+/// `crate::mip_bias::adjust_static`), the same in every root signature and
+/// in [`prime`]'s table, so the places stay those of one run to the next.
+fn patch(s: &StaticSampler) -> (StaticSampler, bool, bool) {
+    let d = D3D12_SAMPLER_DESC {
+        Filter: D3D12_FILTER(s.filter as i32),
+        AddressU: D3D12_TEXTURE_ADDRESS_MODE(s.address[0] as i32),
+        AddressV: D3D12_TEXTURE_ADDRESS_MODE(s.address[1] as i32),
+        AddressW: D3D12_TEXTURE_ADDRESS_MODE(s.address[2] as i32),
+        MipLODBias: s.mip_lod_bias,
+        MaxAnisotropy: s.max_anisotropy,
+        ComparisonFunc: D3D12_COMPARISON_FUNC(s.comparison as i32),
+        BorderColor: [0.0; 4],
+        MinLOD: s.min_lod,
+        MaxLOD: s.max_lod,
+    };
+    let (up, aniso) = crate::sampler::upgrade_host(d);
+    let out = crate::mip_bias::adjust_static(up);
+    let bias = out.MipLODBias.to_bits() != up.MipLODBias.to_bits();
+    let patched = StaticSampler {
+        filter: out.Filter.0 as u32,
+        max_anisotropy: out.MaxAnisotropy,
+        mip_lod_bias: out.MipLODBias,
+        ..*s
+    };
+    (patched, aniso, bias)
+}
+
+/// The title's static samplers as root signatures get them ([`patched`]).
+pub(crate) fn patched(s: &StaticSampler) -> StaticSampler {
+    let (p, aniso, bias) = patch(s);
+    let d = D3D12_SAMPLER_DESC {
+        Filter: D3D12_FILTER(p.filter as i32),
+        AddressU: D3D12_TEXTURE_ADDRESS_MODE(p.address[0] as i32),
+        AddressV: D3D12_TEXTURE_ADDRESS_MODE(p.address[1] as i32),
+        AddressW: D3D12_TEXTURE_ADDRESS_MODE(p.address[2] as i32),
+        MipLODBias: p.mip_lod_bias,
+        MaxAnisotropy: p.max_anisotropy,
+        ComparisonFunc: D3D12_COMPARISON_FUNC(p.comparison as i32),
+        BorderColor: [0.0; 4],
+        MinLOD: p.min_lod,
+        MaxLOD: p.max_lod,
+    };
+    crate::sampler::tv_note(crate::sampler::PATH_STATIC, &d, aniso, bias);
+    p
+}
+
+fn from_words(w: &Words) -> StaticSampler {
+    StaticSampler {
+        filter: w[0],
+        address: [w[1], w[2], w[3]],
+        mip_lod_bias: f32::from_bits(w[4]),
+        max_anisotropy: w[5],
+        comparison: w[6],
+        border: w[7],
+        min_lod: f32::from_bits(w[8]),
+        max_lod: f32::from_bits(w[9]),
+    }
+}
+
+/// [`TITLE`] as patched ([`patch`]): what [`prime`] makes and places name.
+fn title() -> &'static [Words] {
+    static PATCHED: OnceLock<Vec<Words>> = OnceLock::new();
+    PATCHED.get_or_init(|| TITLE.iter().map(|w| words(&patch(&from_words(w)).0)).collect())
+}
+
 /// Set by [`prime`] where the order matters (NVIDIA, native Windows).
 static MADE: OnceLock<Mutex<Made>> = OnceLock::new();
 
@@ -88,7 +155,7 @@ pub(crate) fn prime(device: &ID3D12Device) {
         return;
     }
     let mut roots = Vec::with_capacity(TITLE.len());
-    for w in &TITLE {
+    for w in title() {
         match root_with(device, w) {
             Ok(root) => roots.push(root),
             Err(e) => {
@@ -99,7 +166,7 @@ pub(crate) fn prime(device: &ID3D12Device) {
         }
     }
     tracing::info!(samplers = roots.len(), "static samplers: made first, in a fixed order (NVIDIA)");
-    let _ = MADE.set(Mutex::new(Made { samplers: TITLE.to_vec(), _roots: roots }));
+    let _ = MADE.set(Mutex::new(Made { samplers: title().to_vec(), _roots: roots }));
 }
 
 /// What the name of a blob takes besides its root signature: the places of
@@ -149,7 +216,7 @@ pub(crate) fn identity() -> &'static [u8] {
         return b"unordered";
     };
     let made = made.lock().unwrap_or_else(|e| e.into_inner());
-    if made.samplers.starts_with(&TITLE) {
+    if made.samplers.starts_with(title()) {
         b"title places"
     } else {
         b"this run's places"
@@ -171,7 +238,7 @@ fn places_in(
             made.push(w);
             made.len() - 1
         });
-        places.push((place as u32, (TITLE.get(place) != Some(&w)).then(&run)));
+        places.push((place as u32, (title().get(place) != Some(&w)).then(&run)));
     }
     encode(&places)
 }

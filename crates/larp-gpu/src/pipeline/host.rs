@@ -1465,8 +1465,10 @@ impl HostPipeline {
                     ShaderVisibility: visibility,
                 });
             }
-            places.extend(super::samplers::places(&host.device, &t.static_samplers));
-            for (n, s) in t.static_samplers.iter().enumerate() {
+            // TV_SAMPLERS: LARP_ANISO / fixed LARP_MIP_BIAS on static samplers too.
+            let statics: Vec<_> = t.static_samplers.iter().map(super::samplers::patched).collect();
+            places.extend(super::samplers::places(&host.device, &statics));
+            for (n, s) in statics.iter().enumerate() {
                 samplers.push(D3D12_STATIC_SAMPLER_DESC {
                     Filter: D3D12_FILTER(s.filter as i32),
                     AddressU: D3D12_TEXTURE_ADDRESS_MODE(s.address[0] as i32),

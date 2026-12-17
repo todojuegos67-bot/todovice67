@@ -206,8 +206,21 @@ fn stats() -> &'static Mutex<Stats> {
     STATS.get_or_init(Mutex::default)
 }
 
+#[allow(dead_code)]
 pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     adjust(crate::sampler::console(words))
+}
+
+/// TV_SAMPLERS: a root signature's static sampler with a fixed
+/// `LARP_MIP_BIAS` offset (a number), same exclusions as [`adjust`].
+/// `auto`/`auto-soft` are not applied here: a root signature cannot follow
+/// the upscaler's ratio, and every run must give the same static samplers
+/// (their places in NVIDIA's table name the cached pipelines).
+pub(crate) fn adjust_static(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
+    match mode() {
+        Mode::Offset(v) => apply(desc, v).0,
+        _ => desc,
+    }
 }
 
 /// The sampler the title made, with the switch's offset on its bias. Off (the

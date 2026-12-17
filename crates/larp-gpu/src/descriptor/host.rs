@@ -4686,17 +4686,19 @@ fn make_inner(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> MakeResult<MadeVi
         }
         View::Sampler(words) => {
             // SAFETY: 13 words in the host's layout.
-            let desc = crate::mip_bias::adjust(unsafe {
-                std::ptr::from_ref(words)
-                    .cast::<D3D12_SAMPLER_DESC>()
-                    .read_unaligned()
-            });
+            let raw = unsafe { std::ptr::from_ref(words).cast::<D3D12_SAMPLER_DESC>().read_unaligned() };
+            // TV_SAMPLERS: LARP_ANISO here too (it was only on CreateSamplerX's), then LARP_MIP_BIAS.
+            let (up, aniso) = crate::sampler::upgrade_host(raw);
+            let desc = crate::mip_bias::adjust(up);
+            crate::sampler::tv_note(crate::sampler::PATH_HOST, &desc, aniso, desc.MipLODBias.to_bits() != up.MipLODBias.to_bits());
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             Some((None, 0, 0, None))
         }
         View::ConsoleSampler(words) => {
-            let desc = crate::mip_bias::adjust_console(words);
+            let (console, aniso) = crate::sampler::console_noted(words);
+            let desc = crate::mip_bias::adjust(console);
+            crate::sampler::tv_note(crate::sampler::PATH_CONSOLE, &desc, aniso, desc.MipLODBias.to_bits() != console.MipLODBias.to_bits());
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             Some((None, 0, 0, None))
